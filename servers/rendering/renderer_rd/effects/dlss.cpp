@@ -30,6 +30,8 @@
 
 #include "dlss.h"
 
+#include "core/os/os.h"
+
 #ifdef STREAMLINE_ENABLED
 #define ENABLE_DLSS 1
 #endif
@@ -549,8 +551,10 @@ void DLSSEffect::_upscale_internal(RDD::CommandBufferID cmdid, const DLSSContext
 			if (result != sl::Result::eOk) {
 				ERR_FAIL_MSG("Failed to call streamline slEvaluateFeature for DLSS Ray Reconstruction. Result: " + String(StreamlineContext::result_to_string(result)));
 			}
-			if (OS::get_singleton()->is_stdout_verbose()) {
-				print_line_once("Streamline evaluated DLSS Ray Reconstruction successfully.");
+			static bool reported_rr = false;
+			if (!reported_rr && OS::get_singleton()->is_stdout_verbose()) {
+				reported_rr = true;
+				print_line("Streamline evaluated DLSS Ray Reconstruction successfully.");
 			}
 		} else if (StreamlineContext::get().streamline_capabilities.dlss_available) {
 			// Use regular DLSS
