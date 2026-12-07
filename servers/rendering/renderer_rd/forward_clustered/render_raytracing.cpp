@@ -44,6 +44,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/particles_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/rendering_billboard.h"
+#include "servers/rendering/rendering_rt_local_fill.h"
 #include "servers/rendering/rendering_rt_material_state.h"
 #include "servers/rendering/rendering_server_globals.h"
 #include "servers/rendering/storage/environment_storage.h"
@@ -2463,7 +2464,7 @@ static void _fill_surface_geometry_data(
 	geom.uv_scale_packed = (uint32_t(Math::make_half_float(uv_scale.y)) << 16) | Math::make_half_float(uv_scale.x);
 	geom.uv2_scale_packed = (uint32_t(Math::make_half_float(uv_scale.w)) << 16) | Math::make_half_float(uv_scale.z);
 
-	// Index format (no device address — caller fills those in)
+	// Index format (no device address Р В Р вЂ Р В РІР‚С™Р Р†Р вЂљРЎСљ caller fills those in)
 	if (index_buffer.is_valid() && index_count > 0) {
 		bool is_16bit = vertex_count <= 65536 && vertex_count > 0;
 		geom.index_format = is_16bit ? RT_INDEX_FORMAT_UINT16 : RT_INDEX_FORMAT_UINT32;
@@ -3589,18 +3590,18 @@ bool RenderRaytracing::_build_merged_mm_blas(
 	bool has_tangent = surface_format & RSE::ARRAY_FORMAT_TANGENT;
 	bool has_tbn = has_normal;
 
-	// Layout of uncompressed vertex buffer: [float3 positions × V] + [packed TBN × V].
+	// Layout of uncompressed vertex buffer: [float3 positions Р В РІР‚СљР Р†Р вЂљРІР‚Сњ V] + [packed TBN Р В РІР‚СљР Р†Р вЂљРІР‚Сњ V].
 	// normal_stride = 8 when both normal+tangent present (two uint16x2 packed), 4 with normal only.
 	uint32_t tbn_stride = 0;
 	if (has_normal && has_tangent) {
-		tbn_stride = 8; // 2 × uint32 (normal oct, tangent oct+sign)
+		tbn_stride = 8; // 2 Р В РІР‚СљР Р†Р вЂљРІР‚Сњ uint32 (normal oct, tangent oct+sign)
 	} else if (has_normal) {
-		tbn_stride = 4; // 1 × uint32 (normal oct only)
+		tbn_stride = 4; // 1 Р В РІР‚СљР Р†Р вЂљРІР‚Сњ uint32 (normal oct only)
 	}
 	// Byte offset of the TBN block in the source vertex buffer.
 	uint32_t src_tbn_byte_offset = vertex_count * 12; // after all float3 positions
 
-	// Merged vertex buffer: [float3 pos × N*V] + [packed TBN × N*V] (if TBN present).
+	// Merged vertex buffer: [float3 pos Р В РІР‚СљР Р†Р вЂљРІР‚Сњ N*V] + [packed TBN Р В РІР‚СљР Р†Р вЂљРІР‚Сњ N*V] (if TBN present).
 	uint32_t merged_vtx_bytes = instance_count * vertex_count * 12 + (has_tbn ? instance_count * vertex_count * tbn_stride : 0);
 
 	// Every merged buffer size below derives from the structure, so a valid surface never sees a resize.
@@ -3608,7 +3609,7 @@ bool RenderRaytracing::_build_merged_mm_blas(
 		_fill_surface_geometry_data(p_mesh_surface, p_inputs.captured, &entry.surface);
 	}
 
-	// Attribute buffer: attribute_stride bytes × V, replicated N times.
+	// Attribute buffer: attribute_stride bytes Р В РІР‚СљР Р†Р вЂљРІР‚Сњ V, replicated N times.
 	uint32_t attrib_stride = entry.surface.geometry.attribute_stride;
 	bool has_attr = attrib_stride > 0;
 	const uint32_t MIN_ATTR_BYTES = 16;
@@ -5388,7 +5389,7 @@ void RenderRaytracing::build_decal_volumes(RTViewportState *p_state, const Rende
 // Light gathering
 // ---------------------------------------------------------------------------
 
-uint32_t RenderRaytracing::gather_lights(const RenderDataRD *p_render_data, const RTViewportState *p_state, RT_LightData *r_light_data, uint32_t p_max_lights) {
+uint32_t RenderRaytracing::gather_lights(const RenderDataRD *p_render_data, const RTViewportState *p_state, RT_LightData *r_light_data, uint32_t p_max_lights, bool p_direct_specular) {
 	uint32_t rt_light_count = 0;
 
 	if (!p_render_data || !p_render_data->lights) {
@@ -5548,6 +5549,18 @@ uint32_t RenderRaytracing::gather_lights(const RenderDataRD *p_render_data, cons
 			const float half_angle = Math::deg_to_rad(ls->light_get_param(base, RSE::LIGHT_PARAM_SPOT_ANGLE)) * 0.5f;
 			ld.spot.one_minus_cos = rt_half(2.0f * Math::sin(half_angle) * Math::sin(half_angle));
 			ld.spot.inv_attenuation = rt_half(1.0f / MAX(0.001f, ls->light_get_param(base, RSE::LIGHT_PARAM_SPOT_ATTENUATION)));
+		} else if (p_direct_specular) {
+			const RTLocalDiffuseFill fill = RTLocalDiffuseFill::get(base);
+			if (fill.energy > 0.0f) {
+				// For omni lights the cone word is unused; store the fill strength there.
+				ld.spot.one_minus_cos = rt_half(fill.energy);
+				if (fill.bounds.has_volume()) {
+					const Vector3 end = fill.bounds.get_end();
+					for (int axis = 0; axis < 3; axis++) {
+						ld.fill_bounds[axis] = uint32_t(rt_half(fill.bounds.position[axis])) | (uint32_t(rt_half(end[axis])) << 16);
+					}
+				}
+			}
 		}
 		ld.projector_texture.index = _light_projector_texture(base);
 		rt_light_count++;
@@ -5761,7 +5774,7 @@ RID RenderRaytracing::update_uniform_set(RTViewportState *p_state, const RenderD
 		} light_block = {};
 		RT_LightData *rt_light_data = light_block.lights;
 
-		rt_light_count = gather_lights(p_render_data, p_state, rt_light_data, RT_LIGHTS_MAX);
+		rt_light_count = gather_lights(p_render_data, p_state, rt_light_data, RT_LIGHTS_MAX, (p_rt_flags & SceneShaderRaytracing::RT_FLAG_DIRECT_SPECULAR) != 0);
 
 		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_LIGHT_COUNT] = float(rt_light_count);
 		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_SELF_SHADOW_MASK] = p_state ? float(p_state->shadow_groups.self_shadow_bit) : 0.0f;

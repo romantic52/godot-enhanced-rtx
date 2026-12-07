@@ -389,7 +389,7 @@ struct alignas(16) RT_LightData {
 		uint32_t index : RT_MaterialData::TEXTURE_INDEX_BITS; // Bindless sRGB projector (omni/spot), RT_LIGHT_NO_PROJECTOR when unset.
 		uint32_t unused : 8;
 	} projector_texture;
-	uint32_t reserved[3]; // Free for future fields, keeps the 64-byte stride.
+	uint32_t fill_bounds[3]; // Direct RT omni fill: fp16 min/max along each local axis, all zero for an unbounded box.
 };
 static_assert(sizeof(RT_LightData) == 64, "RT_LightData must be 64 bytes for std430, with every bitfield struct in one uint");
 
@@ -854,12 +854,12 @@ struct RTMergeBakeInputs {
 // Vertex data (positions, normals, tangents, mesh attributes) is baked per instance; instance
 // color and custom data are read from the instance records at hit time.
 struct RTMergedMMEntry {
-	// Merged vertex buffer: [float3 pos × N*V] + [packed TBN × N*V] (if mesh has normals).
+	// Merged vertex buffer: [float3 pos Р“вЂ” N*V] + [packed TBN Р“вЂ” N*V] (if mesh has normals).
 	// The BLAS reads only the position section; the hit shader reads TBN via normal_byte_offset.
 	RID merged_vtx_buffer;
 	uint32_t vtx_capacity_bytes = 0;
 
-	// Merged attribute buffer: [UV + color × N*V] replicated per instance.
+	// Merged attribute buffer: [UV + color Р“вЂ” N*V] replicated per instance.
 	RID merged_attr_buffer;
 	uint32_t attr_capacity_bytes = 0;
 
@@ -1525,7 +1525,7 @@ public:
 	// the ones traced this view are marked committed.
 	RTViewportState *build_tlas(const RenderDataRD *p_render_data, uint32_t p_rt_flags, LocalVector<RTCaptureRequest> &r_captures);
 	void build_decal_volumes(RTViewportState *p_state, const RenderDataRD *p_render_data);
-	uint32_t gather_lights(const RenderDataRD *p_render_data, const RTViewportState *p_state, RT_LightData *r_light_data, uint32_t p_max_lights);
+	uint32_t gather_lights(const RenderDataRD *p_render_data, const RTViewportState *p_state, RT_LightData *r_light_data, uint32_t p_max_lights, bool p_direct_specular);
 	void update_scene_ubo(RTViewportState *p_state, const RenderDataRD *p_render_data, const Size2i &p_screen_size, const Color &p_default_bg_color);
 	RID update_uniform_set(RTViewportState *p_state, const RenderDataRD *p_render_data, uint32_t p_rt_flags);
 

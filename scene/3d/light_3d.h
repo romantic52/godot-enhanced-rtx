@@ -215,6 +215,8 @@ public:
 
 private:
 	ShadowMode shadow_mode;
+	float direct_diffuse_fill_energy = 0.0f;
+	AABB direct_diffuse_fill_bounds;
 
 protected:
 	static void _bind_methods();
@@ -225,7 +227,13 @@ public:
 
 	PackedStringArray get_configuration_warnings() const override;
 
+	void set_direct_diffuse_fill_energy(float p_energy);
+	float get_direct_diffuse_fill_energy() const { return direct_diffuse_fill_energy; }
+	void set_direct_diffuse_fill_bounds(const AABB &p_bounds);
+	AABB get_direct_diffuse_fill_bounds() const { return direct_diffuse_fill_bounds; }
+
 	OmniLight3D();
+	~OmniLight3D();
 };
 
 VARIANT_ENUM_CAST(OmniLight3D::ShadowMode)

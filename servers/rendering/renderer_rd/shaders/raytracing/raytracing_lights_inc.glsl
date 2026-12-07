@@ -34,9 +34,9 @@ struct RTLightPacked {
 	uint orientation_xy; // snorm16 quaternion x, y.
 	uint orientation_zw; // snorm16 quaternion z, w.
 	uint projector_texture; // index : 24, unused : 8.
-	uint reserved0; // Free for future fields, keeps the 64-byte stride.
-	uint reserved1;
-	uint reserved2;
+	uint fill_x; // fp16 local minimum and maximum along each axis.
+	uint fill_y;
+	uint fill_z;
 };
 
 struct RTLightData {
@@ -472,6 +472,29 @@ vec3 lights_evaluate_directional(RTLightData light, vec3 hit_pos, vec3 N, vec3 V
 	return brdf_value * light.emission * shadow_transmittance * indirect_mul;
 }
 
+// An authored approximation to diffuse bounce, confined to the working omni's
+// range and optional room volume. It adds no specular response or visibility ray.
+vec3 lights_local_diffuse_fill(uint idx, RTLightData light, vec3 pos, MaterialProperties material) {
+	float energy = light.one_minus_cos_spot; // Omni specialization of the packed cone word.
+	vec3 delta = pos - light.position;
+	float d2 = dot(delta, delta);
+	if (energy <= 0.0 || d2 >= light.max_range_squared) {
+		return vec3(0.0);
+	}
+	float radial = 1.0 - d2 / light.max_range_squared;
+	float weight = energy * radial * radial;
+	RTLightPacked raw_light = rt_light_buffer[idx];
+	if ((raw_light.fill_x | raw_light.fill_y | raw_light.fill_z) != 0u) {
+		vec2 bx = unpackHalf2x16(raw_light.fill_x);
+		vec2 by = unpackHalf2x16(raw_light.fill_y);
+		vec2 bz = unpackHalf2x16(raw_light.fill_z);
+		vec3 local = lights_rotate(vec4(-light.orientation.xyz, light.orientation.w), delta);
+		vec3 border = min(local - vec3(bx.x, by.x, bz.x), vec3(bx.y, by.y, bz.y) - local);
+		weight *= smoothstep(0.0, 0.1, min(border.x, min(border.y, border.z)));
+	}
+	return baseColorToDiffuseReflectance(material.baseColor, material.metalness) * light.emission * (weight * ONE_OVER_PI);
+}
+
 // Enumerate only lights whose range overlaps this point on all three axes.
 vec3 lights_direct_specular(vec3 pos, vec3 N, vec3 V, MaterialProperties material, uint layers, uint shadow_mask, inout uint rng_state) {
 	ivec3 bin = clamp(ivec3(floor((pos - direct_grid_origin.xyz) * 0.25)), ivec3(0), ivec3(31));
@@ -485,6 +508,9 @@ vec3 lights_direct_specular(vec3 pos, vec3 N, vec3 V, MaterialProperties materia
 			RTLightData light = lights_get(idx);
 			if ((light.light_masks & layers & 0xFFFFFu) == 0u) {
 				continue;
+			}
+			if (light.type == RT_LIGHT_TYPE_OMNI && light.one_minus_cos_spot > 0.0) {
+				sum += lights_local_diffuse_fill(idx, light, pos, material);
 			}
 			light.radius = 0.0;
 			if (light.type == RT_LIGHT_TYPE_DIRECTIONAL) {

@@ -30,6 +30,8 @@
 
 #include "light_3d.h"
 
+#include "servers/rendering/rendering_rt_local_fill.h"
+
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
@@ -658,7 +660,30 @@ PackedStringArray OmniLight3D::get_configuration_warnings() const {
 	return warnings;
 }
 
+void OmniLight3D::set_direct_diffuse_fill_energy(float p_energy) {
+	ERR_FAIL_COND(!Math::is_finite(p_energy));
+	direct_diffuse_fill_energy = CLAMP(p_energy, 0.0f, 1.0f);
+	RTLocalDiffuseFill::update(light, direct_diffuse_fill_energy, direct_diffuse_fill_bounds);
+}
+
+void OmniLight3D::set_direct_diffuse_fill_bounds(const AABB &p_bounds) {
+	ERR_FAIL_COND(!p_bounds.is_finite());
+	direct_diffuse_fill_bounds = p_bounds.abs();
+	RTLocalDiffuseFill::update(light, direct_diffuse_fill_energy, direct_diffuse_fill_bounds);
+}
+
+OmniLight3D::~OmniLight3D() {
+	if (direct_diffuse_fill_energy > 0.0f) {
+		RTLocalDiffuseFill::update(light, 0.0f, AABB());
+	}
+}
+
 void OmniLight3D::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_direct_diffuse_fill_energy", "energy"), &OmniLight3D::set_direct_diffuse_fill_energy);
+	ClassDB::bind_method(D_METHOD("get_direct_diffuse_fill_energy"), &OmniLight3D::get_direct_diffuse_fill_energy);
+	ClassDB::bind_method(D_METHOD("set_direct_diffuse_fill_bounds", "bounds"), &OmniLight3D::set_direct_diffuse_fill_bounds);
+	ClassDB::bind_method(D_METHOD("get_direct_diffuse_fill_bounds"), &OmniLight3D::get_direct_diffuse_fill_bounds);
+
 	ClassDB::bind_method(D_METHOD("set_shadow_mode", "mode"), &OmniLight3D::set_shadow_mode);
 	ClassDB::bind_method(D_METHOD("get_shadow_mode"), &OmniLight3D::get_shadow_mode);
 
@@ -666,6 +691,10 @@ void OmniLight3D::_bind_methods() {
 	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "omni_range", PROPERTY_HINT_RANGE, "0,4096,0.001,or_greater,exp,suffix:m"), "set_param", "get_param", PARAM_RANGE);
 	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "omni_attenuation", PROPERTY_HINT_RANGE, "-10,10,0.001,or_greater,or_less"), "set_param", "get_param", PARAM_ATTENUATION);
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "omni_shadow_mode", PROPERTY_HINT_ENUM, "Dual Paraboloid,Cube"), "set_shadow_mode", "get_shadow_mode");
+
+	ADD_GROUP("Direct RT Diffuse Fill", "direct_diffuse_fill_");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "direct_diffuse_fill_energy", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_direct_diffuse_fill_energy", "get_direct_diffuse_fill_energy");
+	ADD_PROPERTY(PropertyInfo(Variant::AABB, "direct_diffuse_fill_bounds", PROPERTY_HINT_NONE, "suffix:m"), "set_direct_diffuse_fill_bounds", "get_direct_diffuse_fill_bounds");
 
 	BIND_ENUM_CONSTANT(SHADOW_DUAL_PARABOLOID);
 	BIND_ENUM_CONSTANT(SHADOW_CUBE);
