@@ -1,0 +1,98 @@
+cloth-pt.engine.log
+cloth particles=252 seams=36 damaged_before=0 damaged_after=34 finite=true peers=1
+cloth_pt_passes=["Frame Begin", "Prepare Render Frame", "> Render Viewports", "> Render Viewport 0", "> Render 3D Scene", "Update Occlusion Buffer", "Update Visibility Dependencies", "Cull 3D Scene", "Cull DirectionalLight3D, Split 0", "Cull DirectionalLight3D, Split 1", "Cull DirectionalLight3D, Split 2", "Cull DirectionalLight3D, Split 3", "Render 3D Scene", "Prepare 3D Scene", "Setup 3D Scene", "Fill Render Lists", "Build Acceleration Structures", "Acceleration Structure Build", "RT Decal Volumes", "Process Pre Opaque Compositor Effects", "> Bake 3D Cluster", "< Bake 3D Cluster", "Update Volumetric Fog", "TLAS Build", "Pathtracer", "Copy RT Depth (R32F -> D32F)", "Process Post Opaque Compositor Effects", "Process Post Sky Compositor Effects", "Process Pre Transparent Compositor Effects", "Resolve", "Process Post Transparent Compositor Effects", "Tonemap", "Tonemap", "< Render 3D Scene", "Cull 2D Lights", "> Render Canvas 0", "Cull CanvasItem Tree", "Render CanvasItems", "< Render Canvas 0", "< Render Viewport 0", "< Render Viewports"]
+RT garment active=true bounds=[P: (-0.32, 0.76, -0.32), S: (0.64, 0.52, 0.64)] environment=true viewport=true
+RT garment active=true bounds=[P: (-0.36, 0.72, -0.36), S: (0.72, 0.55, 0.72)] environment=true viewport=true
+Path-traced outer fabric pixel samples=1996
+
+comparison.engine.log
+Adapter=NVIDIA GeForce RTX 3070 DLSS=true RR=true RT=true
+
+dlss-x2.engine.log
+Adapter=NVIDIA GeForce RTX 3070 DLSS=true RR=true RT=true
+FSR phase=window rendered=100 generated=100 swapchain_presents=200
+FSR phase=resize rendered=100 generated=100 swapchain_presents=200
+FSR phase=fullscreen rendered=100 generated=100 swapchain_presents=201
+FSR phase=restore rendered=100 generated=100 swapchain_presents=200
+FSR off generated=0
+
+generation.engine.log
+Adapter=NVIDIA GeForce RTX 3070 DLSS=true RR=true RT=true
+FSR phase=window rendered=100 generated=100 swapchain_presents=201
+FSR phase=resize rendered=100 generated=100 swapchain_presents=200
+FSR phase=fullscreen rendered=100 generated=100 swapchain_presents=200
+FSR phase=restore rendered=100 generated=100 swapchain_presents=200
+FSR off generated=0
+
+graphics.engine.log
+Adapter=NVIDIA GeForce RTX 3070 DLSS=true RR=true RT=true
+graphics profiles=[0, 1, 2, 3, 4, 5, 6] persistence_menu_pass=true
+
+layers.engine.log
+cloth particles=252 seams=36 damaged_before=0 damaged_after=8 finite=true peers=1
+
+native-x2.engine.log
+Adapter=NVIDIA GeForce RTX 3070 DLSS=true RR=true RT=true
+FSR phase=window rendered=100 generated=100 swapchain_presents=200
+FSR phase=resize rendered=100 generated=100 swapchain_presents=202
+FSR phase=fullscreen rendered=100 generated=100 swapchain_presents=200
+FSR phase=restore rendered=100 generated=100 swapchain_presents=200
+FSR off generated=0
+
+rr-x2.engine.log
+Adapter=NVIDIA GeForce RTX 3070 DLSS=true RR=true RT=true
+Streamline evaluated DLSS Ray Reconstruction successfully.
+FSR phase=window rendered=100 generated=100 swapchain_presents=200
+FSR phase=resize rendered=100 generated=100 swapchain_presents=200
+FSR phase=fullscreen rendered=100 generated=100 swapchain_presents=200
+FSR phase=restore rendered=100 generated=100 swapchain_presents=200
+FSR off generated=0
+
+stress.engine.log
+cloth particles=252 seams=36 damaged_before=0 damaged_after=4 finite=true peers=0
+
+tears.engine.log
+cloth particles=252 seams=36 damaged_before=0 damaged_after=4 finite=true peers=0
+
+wardrobe.engine.log
+wardrobe style=0 solvers=3 initialized=true
+wardrobe style=1 solvers=3 initialized=true
+wardrobe style=2 solvers=3 initialized=true
+wardrobe style=3 solvers=6 initialized=true
+wardrobe style=4 solvers=6 initialized=true
+wardrobe style=5 solvers=3 initialized=true
+wardrobe style=6 solvers=1 initialized=true
+wardrobe style=7 solvers=4 initialized=true
+wardrobe style=8 solvers=12 initialized=true
+
+dock-vulkan.engine.log
+DOCK_VERIFY assign_fabric_collider_undo_redo_save=true
+
+availability.engine.log
+Adapter=NVIDIA GeForce RTX 3070 DLSS=false RR=false RT=true
+FSR unavailable; fallback uses the standard renderer
+
+capture.engine.log
+Adapter=NVIDIA GeForce RTX 3070 DLSS=false RR=false RT=true
+capture=C:/Users/Romantic50/AppData/Roaming/Godot/app_userdata/Enhanced RTX Renderer Lab/room-native.png result=0
+
+fsr2-x2.log
+test_upscaler=2 scale=0.66699999570847
+FSR phase=window rendered=100 generated=100 swapchain_presents=199
+FSR phase=resize rendered=100 generated=100 swapchain_presents=200
+FSR phase=fullscreen rendered=100 generated=100 swapchain_presents=196
+FSR phase=restore rendered=100 generated=100 swapchain_presents=200
+FSR off generated=0
+
+
+AMD-only runtime
+Adapter=NVIDIA GeForce RTX 3070 DLSS=false RR=false RT=true
+test_upscaler=2 scale=0.66699999570847
+FSR phase=window rendered=100 generated=100 swapchain_presents=198
+FSR phase=resize rendered=100 generated=100 swapchain_presents=199
+FSR phase=fullscreen rendered=100 generated=100 swapchain_presents=200
+FSR phase=restore rendered=100 generated=100 swapchain_presents=201
+FSR off generated=0
+
+Composited HUD verification
+samples 20 hud_patch_max_delta 0

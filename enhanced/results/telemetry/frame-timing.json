@@ -1,0 +1,32 @@
+{
+  "timing-dlss-x2": {
+    "engine_video_memory_bytes": 72947136,
+    "frame_time_median_ms": 7.271,
+    "frame_time_p95_ms": 7.926,
+    "generated": 2063,
+    "mean_fps": 137.502074528391,
+    "rendered_frames": 2063,
+    "sdk_presents": 4126,
+    "seconds": 15.00341
+  },
+  "timing-dlss": {
+    "engine_video_memory_bytes": 68031936,
+    "frame_time_median_ms": 3.633,
+    "frame_time_p95_ms": 4.125,
+    "generated": 0,
+    "mean_fps": 275.002609392186,
+    "rendered_frames": 4126,
+    "sdk_presents": 4126,
+    "seconds": 15.003494
+  },
+  "timing-stress-native": {
+    "engine_video_memory_bytes": 77237200,
+    "frame_time_median_ms": 2.39,
+    "frame_time_p95_ms": 8.942,
+    "generated": 0,
+    "mean_fps": 274.993298454639,
+    "rendered_frames": 4126,
+    "sdk_presents": 4126,
+    "seconds": 15.004002
+  }
+}
