@@ -2,6 +2,7 @@ extends RefCounted
 
 static func run(room: Node3D, sphere: MeshInstance3D) -> void:
 	var tree := room.get_tree()
+	Engine.max_fps = 90
 	if not RenderingServer.is_fsr_frame_generation_available():
 		print("FSR unavailable; fallback uses the standard renderer")
 		tree.quit(4)
@@ -10,6 +11,13 @@ static func run(room: Node3D, sphere: MeshInstance3D) -> void:
 	hud.text = "FSR X2   |   GPU presentation test"
 	hud.position = Vector2(18, 18)
 	room.add_child(hud)
+	if "--hud-check" in OS.get_cmdline_user_args():
+		Engine.max_fps = 24
+		var backing := ColorRect.new()
+		backing.position = Vector2(18,50)
+		backing.size = Vector2(160,20)
+		backing.color = Color("#2379af")
+		room.add_child(backing)
 	var window := room.get_window()
 	RenderingServer.set_fsr_frame_generation_enabled(true)
 	var initial_size := window.size
@@ -42,3 +50,5 @@ static func run(room: Node3D, sphere: MeshInstance3D) -> void:
 	var extras := RenderingServer.get_fsr_generated_frame_count() - count
 	print("FSR off generated=", extras)
 	tree.quit(0 if passed and extras == 0 else 5)
+
+

@@ -21,6 +21,14 @@ func panel(size: Vector3, center: Vector3, color: Color) -> void:
 	add_child(face)
 
 func _ready() -> void:
+	var args := OS.get_cmdline_user_args()
+	for arg in args.duplicate():
+		if arg.begins_with("--demo="):
+			args.remove_at(args.find(arg))
+			var target := arg.trim_prefix("--demo=")
+			if scene_file_path == "res://room.tscn" and target in ["comparison","generation","wardrobe","layers","tears","stress"]:
+				get_tree().change_scene_to_file.call_deferred("res://%s.tscn" % target)
+				return
 	var world := WorldEnvironment.new()
 	environment.background_mode = Environment.BG_COLOR
 	environment.background_color = Color(0.13, 0.15, 0.19)
@@ -46,7 +54,6 @@ func _ready() -> void:
 	camera.position = Vector3(1, 2.5, 5.2)
 	add_child(camera)
 	camera.look_at(Vector3(0, 1.2, -0.6))
-	var args := OS.get_cmdline_user_args()
 	var rd := RenderingServer.get_rendering_device()
 	if rd == null:
 		push_error("A RenderingDevice is required")
@@ -118,27 +125,4 @@ func _ready() -> void:
 
 	if "--measure" in args:
 		if "--fg" in args: RenderingServer.set_fsr_frame_generation_enabled(true)
-		for frame in 120:
-			await RenderingServer.frame_post_draw
-		var samples := PackedFloat64Array()
-		var presents := RenderingServer.get_fsr_swapchain_present_count()
-		var generated := RenderingServer.get_fsr_generated_frame_count()
-		var start := Time.get_ticks_usec()
-		var previous := start
-		while previous - start < 15000000:
-			await RenderingServer.frame_post_draw
-			var now := Time.get_ticks_usec()
-			samples.append((now - previous) / 1000.0)
-			previous = now
-		samples.sort()
-		print("render_measure=", JSON.stringify({
-			"seconds": (previous - start) / 1000000.0,
-			"rendered_frames": samples.size(),
-			"generated": RenderingServer.get_fsr_generated_frame_count()-generated,
-			"sdk_presents": RenderingServer.get_fsr_swapchain_present_count()-presents,
-			"mean_fps": samples.size() * 1000000.0 / (previous - start),
-			"frame_time_median_ms": samples[samples.size() / 2],
-			"frame_time_p95_ms": samples[ceili(samples.size() * 0.95) - 1],
-			"engine_video_memory_bytes": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)
-		}))
-		get_tree().quit()
+		await preload("frame_benchmark.gd").run(self)

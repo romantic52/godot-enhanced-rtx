@@ -45,6 +45,8 @@ extends Node3D
 @export var shared_reference: NodePath
 @export_range(0.0, 100.0) var low_detail_distance := 12.0
 var _seams: Array[Vector2i] = []
+var _ray_mesh: MeshInstance3D
+var _reference_positions_buffer: RID
 var _damage_buffer: RID
 var _grab_buffer: RID
 var _grab_id := -1
@@ -623,6 +625,15 @@ func _process(delta: float) -> void:
 		RenderingServer.call_on_render_thread(_gpu_do_warm_start)
 		_needs_warm_start = false
 		return
+	if fabric:
+		var world := get_world_3d()
+		if world.environment and world.environment.pathtracing_enabled and get_viewport().use_pathtracing:
+			if not is_instance_valid(_ray_mesh):
+				_ray_mesh = preload("cloth_ray_mesh.gd").new()
+				_ray_mesh.setup(self)
+			_ray_mesh.tick(delta)
+		elif is_instance_valid(_ray_mesh) and _ray_mesh.visible:
+			_ray_mesh.disable()
 	_simulate(delta)
 	if debug_show_particles or debug_show_colliders or debug_show_peer_proxy:
 		_ensure_debug_setup()
@@ -642,6 +653,9 @@ func _process(delta: float) -> void:
 
 
 func _exit_tree() -> void:
+	if is_instance_valid(_ray_mesh):
+		if is_instance_valid(_mesh_instance_node): _ray_mesh.disable()
+		_ray_mesh.queue_free()
 	if not _gpu_init_done:
 		return
 	_gpu_init_done = false
@@ -655,7 +669,7 @@ func _exit_tree() -> void:
 		_skin_collide_uniform_set, _collide_tris_uniform_set, _skin_collide_tris_uniform_set,
 		_self_collide_uniform_set,
 		_positions_buffer, _predicted_buffer, _velocities_buffer,
-		_constraints_buffer, _colliders_buffer, _damage_buffer, _grab_buffer,
+		_constraints_buffer, _colliders_buffer, _reference_positions_buffer, _damage_buffer, _grab_buffer,
 		_rest_positions_buffer, _bone_indices_buffer, _bone_weights_skin_buffer,
 		_bone_transforms_buffer, _skinned_targets_buffer, _cloth_weights_buffer,
 		_face_normals_buffer, _indices_gpu_buffer,
@@ -1369,6 +1383,7 @@ func _initialize() -> void:
 	_surf_mat.set_shader_parameter("render_tex_width",       _render_tex_w)
 	_surf_mat.set_shader_parameter("skel_to_mesh_transform", mesh_to_ref.affine_inverse())
 	_surf_mat.set_shader_parameter("gpu_driven",             true)
+	if fabric: _surf_mat.set_shader_parameter("simulation_frame", 0)
 	_surf_mat.set_shader_parameter("positions_tex",          _positions_tex)
 	_surf_mat.set_shader_parameter("normals_tex",            _normals_tex)
 	_surf_mat.set_shader_parameter("welded_index_tex",       _welded_index_tex)
@@ -1483,6 +1498,7 @@ func _gpu_do_init(init_data: Dictionary) -> void:
 	var pin_override_bytes: PackedByteArray = init_data["pin_override_bytes"]
 
 	# ── Storage buffers ──
+	_reference_positions_buffer = _rd.storage_buffer_create(pos_bytes.size(), pos_bytes)
 	_positions_buffer         = _rd.storage_buffer_create(pos_bytes.size(),       pos_bytes)
 	_predicted_buffer         = _rd.storage_buffer_create(pos_bytes.size(),       pos_bytes)
 	_velocities_buffer        = _rd.storage_buffer_create(vel_bytes.size(),       vel_bytes)
@@ -1639,6 +1655,7 @@ func _gpu_do_init(init_data: Dictionary) -> void:
 		_make_uniform(0, _positions_buffer),
 		_make_uniform(1, _indices_gpu_buffer),
 		_make_uniform(2, _face_normals_buffer),
+		_make_uniform(3, _reference_positions_buffer),
 	])
 	_output_uniform_set = _create_uniform_set(_output_shader, [
 		_make_uniform(0, _positions_buffer),

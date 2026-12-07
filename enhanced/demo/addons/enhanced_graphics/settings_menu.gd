@@ -4,13 +4,14 @@ const MANAGER = preload("graphics_manager.gd")
 var manager: GraphicsManager
 var panel := PanelContainer.new()
 var rows := VBoxContainer.new()
+var button_position := Vector2(16,16)
 var status := Label.new()
 
 func _ready() -> void:
 	layer = 10
 	var toggle := Button.new()
 	toggle.text = "Графика   F2"
-	toggle.position = Vector2(16, 16)
+	toggle.position = button_position
 	toggle.pressed.connect(_toggle)
 	add_child(toggle)
 	panel.position = Vector2(16, 58)

@@ -12,12 +12,13 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("executable", type=Path, help="Exported Windows game executable")
 parser.add_argument("results", type=Path)
 parser.add_argument("--mode", choices=("native", "dlss", "pt", "rr"), default="native")
+parser.add_argument("--scene", choices=("room", "stress"), default="room")
 parser.add_argument("--fg", action="store_true")
 parser.add_argument("--presentmon", type=Path)
 args = parser.parse_args()
 args.results.mkdir(parents=True, exist_ok=True)
 exe = args.executable.resolve()
-prefix = args.results.resolve() / (f"timing-{args.mode}" + ("-x2" if args.fg else ""))
+prefix = args.results.resolve() / ((f"timing-{args.mode}" if args.scene == "room" else f"timing-{args.scene}-{args.mode}") + ("-x2" if args.fg else ""))
 monitor = None
 kernel = ctypes.WinDLL("kernel32", use_last_error=True)
 kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
@@ -39,7 +40,7 @@ with prefix.with_suffix(".stdout").open("w") as log, prefix.with_suffix(".etw.lo
                                     "--session_name", f"EnhancedRTX-{os.getpid()}", "--no_console_stats",
                                     "--timed", "90", "--terminate_after_timed", "--terminate_on_proc_exit",
                                     "--output_file", str(prefix) + "-present.csv"], stdout=etw, stderr=etw)
-    game = subprocess.Popen([exe, "--log-file", prefix.with_suffix(".log"), "--", "--measure", "--" + args.mode, *(["--fg"] if args.fg else [])],
+    game = subprocess.Popen([exe, "--log-file", prefix.with_suffix(".log"), "--", "--demo=" + args.scene, "--measure", "--" + args.mode, *(["--fg"] if args.fg else [])],
                             stdout=log, stderr=log)
     handle = kernel.OpenProcess(0x1000, False, game.pid)
     try:

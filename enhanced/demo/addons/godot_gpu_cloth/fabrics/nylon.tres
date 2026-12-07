@@ -12,4 +12,4 @@ thread_density = 200
 sheerness = 0.78
 stretch_stiffness = 0.36
 bend_stiffness = 0.07
-seam_strength_m = 0.032
+seam_strength_m = 0.075

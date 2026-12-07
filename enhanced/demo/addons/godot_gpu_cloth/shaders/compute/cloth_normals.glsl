@@ -15,6 +15,8 @@ layout(set = 0, binding = 0, std430) restrict readonly  buffer Positions   { vec
 layout(set = 0, binding = 1, std430) restrict readonly  buffer Indices     { uint indices[];      };
 layout(set = 0, binding = 2, std430) restrict writeonly buffer FaceNormals { vec4 face_normals[]; };
 
+layout(set=0, binding=3, std430) readonly buffer ReferencePositions { vec4 rest[]; };
+
 layout(push_constant, std430) uniform Params {
 	uint  tri_count;
 	float flip;      // +1.0 or -1.0 from flip_normals export
@@ -31,5 +33,8 @@ void main() {
 
 	vec3 v0 = positions[i0].xyz;
 	vec3 n  = cross(positions[i1].xyz - v0, positions[i2].xyz - v0) * flip;
-	face_normals[t] = vec4(n, 0.0);
+	vec3 r0 = rest[i0].xyz;
+	float reference_area = length(cross(rest[i1].xyz - r0, rest[i2].xyz - r0));
+	float strain = clamp(length(n) / max(reference_area, 1e-9) - 1.0, 0.0, 1.5);
+	face_normals[t] = vec4(n, strain);
 }

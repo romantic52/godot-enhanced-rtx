@@ -72,6 +72,19 @@ func _ready() -> void:
 		3:
 			for i in 12:
 				garment(Vector3((i%6-2.5)*0.54,1.85-(i/6)*0.7,0),0.19,0.23,0.62,FABRICS[i%9])
+	var args := OS.get_cmdline_user_args()
+	if args.is_empty():
+		var manager := GraphicsManager.new()
+		manager.environment = world.environment
+		add_child(manager)
+		var settings := preload("addons/enhanced_graphics/settings_menu.gd").new()
+		settings.manager = manager
+		settings.button_position = Vector2(16,52)
+		add_child(settings)
+	if "--measure" in args: preload("frame_benchmark.gd").run.call_deferred(self)
+	if "--pt" in args:
+		world.environment.pathtracing_enabled = true
+		get_viewport().use_pathtracing = true
 	if "--wardrobe-test" in OS.get_cmdline_user_args(): check_wardrobe.call_deferred()
 	if "--cloth-test" in OS.get_cmdline_user_args(): check_cloth.call_deferred()
 
@@ -88,8 +101,8 @@ func body(center: Vector3, radius: float, height: float) -> void:
 	add_child(mesh)
 	var collider := GPUClothCollider.new()
 	collider.position = center
-	collider.radius = radius
-	collider.height = height
+	collider.radius = radius + 0.012
+	collider.height = height + 0.024
 	add_child(collider)
 	parts.append(collider)
 
@@ -107,9 +120,12 @@ func dress(style: int) -> void:
 			for side in [-1,1]:
 				garment(Vector3(0.13*side,1.06,0),0.118,0.09 if style < 2 else 0.135,0.94 if style != 1 else 0.80,fabric)
 		2,3,4,7:
-			garment(Vector3(0,1.72,0),0.24,0.27 if style != 7 else 0.30,0.56,fabric)
+			garment(Vector3(0,1.72,0),0.24,0.27 if style != 7 else 0.30,0.56,fabric, 0.19 if style == 7 else 0.0)
+			if style in [3,4,7]:
+				garment(Vector3(0,1.78,0),0.105,0.20 if style==3 else 0.145,0.09,fabric,0.20 if style!=4 else 0.0)
 			for side in [-1,1]:
 				garment(Vector3(0.35*side,1.65,0),0.092,0.088,0.18 if style == 2 else 0.51,fabric)
+				if style in [3,4]: garment(Vector3(0.35*side,1.18,0),0.092,0.080,0.065,fabric)
 		6: garment(Vector3(0,1.32,0),0.245,0.39,0.58,fabric)
 		8:
 			for side in [-1,1]:
@@ -117,7 +133,7 @@ func dress(style: int) -> void:
 				for digit in 5:
 					garment(Vector3(side*0.35+(digit-2)*0.026,1.055,0),0.016,0.011,0.07 + 0.012*sin(digit*PI/4),fabric)
 
-func garment(top: Vector3, radius: float, hem: float, length_m: float, fabric_name: String) -> void:
+func garment(top: Vector3, radius: float, hem: float, length_m: float, fabric_name: String, opening := 0.0) -> void:
 	var pos := PackedVector3Array()
 	var normal := PackedVector3Array()
 	var uv := PackedVector2Array()
@@ -125,18 +141,25 @@ func garment(top: Vector3, radius: float, hem: float, length_m: float, fabric_na
 	var indices := PackedInt32Array()
 	const N := 24
 	const ROWS := 8
-	for j in ROWS+1:
-		var v := float(j)/ROWS
-		for i in N+1:
-			var u := float(i)/N
-			var axis := Vector3(sin(TAU*u),0,cos(TAU*u))
-			pos.append(top + axis * (lerpf(radius,hem,v) + 0.024 * hem * v * sin(TAU*8*u)) + Vector3.DOWN * length_m*v)
-			normal.append(axis)
-			uv.append(Vector2(u,v))
-			weights.append(Color(0 if j == 0 else 1,0,0))
-			if i < N and j < ROWS:
-				var a := j*(N+1)+i
-				indices.append_array([a,a+1,a+N+1,a+1,a+N+2,a+N+1])
+	# Four knit panels meet at coincident positions. Distinct UV islands retain
+	# independent vertices so a run can open inside the garment on the GPU.
+	const PANELS := 4
+	const COLUMNS := N / PANELS
+	for panel in PANELS:
+		var first := pos.size()
+		for j in ROWS+1:
+			var v := float(j)/ROWS
+			for i in COLUMNS+1:
+				var u := float(panel*COLUMNS+i)/N
+				var angle := lerpf(opening, TAU-opening, u)
+				var axis := Vector3(sin(angle),0,cos(angle))
+				pos.append(top + axis * (lerpf(radius,hem,v) + 0.024 * hem * v * sin(TAU*8*u)) + Vector3.DOWN * length_m*v)
+				normal.append(axis)
+				uv.append(Vector2(u + panel,v))
+				weights.append(Color(0 if j == 0 else 1,0,0))
+				if i < COLUMNS and j < ROWS:
+					var a := first+j*(COLUMNS+1)+i
+					indices.append_array([a,a+1,a+COLUMNS+1,a+1,a+COLUMNS+2,a+COLUMNS+1])
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = pos
@@ -214,8 +237,15 @@ func check_cloth() -> void:
 	s.request_snapshot()
 	var before: Array = await s.snapshot_ready
 	var d0: PackedInt32Array = before[1]
-	var seam := s._seams[s._seams.size()-2]
 	var p: PackedFloat32Array = before[0]
+	var seam := Vector2i(-1,-1)
+	for candidate in s._seams:
+		if p[candidate.y*4+3] > 0 and not d0[candidate.y] and not d0[candidate.x]:
+			seam = candidate
+	if seam.y < 0:
+		push_error("No intact free stitch available")
+		get_tree().quit(8)
+		return
 	var i := seam.y*4
 	s.grab_particle(seam.y,Vector3(p[i]+0.62,p[i+1],p[i+2]+0.35))
 	for frame in 15: await RenderingServer.frame_post_draw
@@ -228,6 +258,16 @@ func check_cloth() -> void:
 	var valid := true
 	for coordinate in points: valid = valid and is_finite(coordinate)
 	print("cloth particles=",points.size()/4," seams=",s._seams.size()," damaged_before=",d0.count(1)," damaged_after=",damage.count(1)," finite=",valid," peers=",solvers.back()._peers.size())
+	if "--pt" in OS.get_cmdline_user_args():
+		var rd := RenderingServer.get_rendering_device()
+		var markers := PackedStringArray()
+		for frame in 100: await RenderingServer.frame_post_draw
+		for n in rd.get_captured_timestamps_count(): markers.append(rd.get_captured_timestamp_name(n))
+		print("cloth_pt_passes=",markers)
+		for solver in solvers:
+			print("RT garment active=", is_instance_valid(solver._ray_mesh), " bounds=", solver._ray_mesh.mesh.get_aabb() if solver._ray_mesh and solver._ray_mesh.mesh else AABB(), " environment=",solver.get_world_3d().environment.pathtracing_enabled, " viewport=",get_viewport().use_pathtracing)
+		valid = valid and "Pathtracer" in markers
+		get_viewport().get_texture().get_image().save_png("user://cloth-pt.png")
 	if scenario == 1: valid = valid and solvers.back()._peers.size() > 0
 	get_tree().quit(0 if valid and damage.count(1)>d0.count(1) else 8)
 

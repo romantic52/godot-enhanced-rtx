@@ -34,14 +34,17 @@ void main() {
 
 	ivec2 coord = ivec2(int(idx % tex_width), int(idx / tex_width));
 
-	imageStore(positions_img, coord, positions[idx]);
+	float strain = 0.0;
 
 	uint count  = vert_tri_counts[idx];
 	uint offset = vert_tri_offsets[idx];
 	vec3 normal = vec3(0.0);
 	for (uint t = 0u; t < count; t++) {
-		normal += face_normals[vert_tri_list[offset + t]].xyz;
+		vec4 face = face_normals[vert_tri_list[offset + t]];
+		normal += face.xyz;
+		strain += face.w;
 	}
+	imageStore(positions_img, coord, vec4(positions[idx].xyz, strain / float(max(1u, count))));
 	float nl = dot(normal, normal);
 	normal = (nl > 1e-8) ? normal * inversesqrt(nl) : vec3(0.0, 1.0, 0.0);
 	imageStore(normals_img, coord, vec4(normal, float(damage[idx])));
