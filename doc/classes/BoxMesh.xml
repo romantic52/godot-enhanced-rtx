@@ -10,6 +10,15 @@
 	</description>
 	<tutorials>
 	</tutorials>
+	<methods>
+		<method name="generate_cpu_arrays" qualifiers="static">
+			<return type="Array" />
+			<param index="0" name="mesh" type="BoxMesh" />
+			<description>
+				Returns vertex arrays for the supplied box. Ordinary boxes generate the arrays on the CPU. Custom boxes and boxes with flipped faces or secondary UVs use their rendered surface arrays.
+			</description>
+		</method>
+	</methods>
 	<members>
 		<member name="size" type="Vector3" setter="set_size" getter="get_size" default="Vector3(1, 1, 1)">
 			The box's width, height and depth.

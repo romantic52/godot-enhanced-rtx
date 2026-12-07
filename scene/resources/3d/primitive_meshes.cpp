@@ -970,7 +970,20 @@ void BoxMesh::create_mesh_array(Array &p_arr, Vector3 size, int subdivide_w, int
 	p_arr[RSE::ARRAY_INDEX] = Vector<int>(indices);
 }
 
+// Generate canonical box geometry directly when a CPU consumer needs it before rendering.
+static Array box_mesh_cpu_arrays(const Ref<BoxMesh> &p_mesh) {
+	ERR_FAIL_COND_V(p_mesh.is_null(), Array());
+	if (p_mesh->get_flip_faces() || p_mesh->get_add_uv2() || p_mesh->get_script_instance() != nullptr || p_mesh->get_class_name() != BoxMesh::get_class_static()) {
+		return p_mesh->surface_get_arrays(0);
+	}
+	Array arrays;
+	arrays.resize(RSE::ARRAY_MAX);
+	BoxMesh::create_mesh_array(arrays, p_mesh->get_size(), p_mesh->get_subdivide_width(), p_mesh->get_subdivide_height(), p_mesh->get_subdivide_depth());
+	return arrays;
+}
+
 void BoxMesh::_bind_methods() {
+	ClassDB::bind_static_method("BoxMesh", D_METHOD("generate_cpu_arrays", "mesh"), &box_mesh_cpu_arrays);
 	ClassDB::bind_method(D_METHOD("set_size", "size"), &BoxMesh::set_size);
 	ClassDB::bind_method(D_METHOD("get_size"), &BoxMesh::get_size);
 
