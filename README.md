@@ -1,3 +1,11 @@
+# Godot Enhanced RTX
+
+Windows x64 fork of NVIDIA Godot with Vulkan Forward+, DLSS and Ray Reconstruction, independent AMD FSR 3.1 frame generation, and a GDScript GPU clothing addon. The included project contains seven demonstration scenes.
+
+- [Build and launch instructions](enhanced/README.md)
+- [Hardware test report](enhanced/TESTING.md)
+- [Architecture](enhanced/ARCHITECTURE.md), [known issues](enhanced/KNOWN_ISSUES.md), [changelog](enhanced/CHANGELOG.md) and [third-party notices](enhanced/THIRD_PARTY_NOTICES.md)
+
 # Godot Engine
 
 <p align="center">

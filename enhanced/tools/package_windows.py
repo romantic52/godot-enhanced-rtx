@@ -11,7 +11,7 @@ root = Path(__file__).resolve().parents[2]
 args.archive.parent.mkdir(parents=True, exist_ok=True)
 tracked = subprocess.check_output(["git", "-C", root, "ls-files", "-z", "enhanced"], text=False)
 files = {Path(name.decode("utf-8")) for name in tracked.split(b"\0") if name}
-files.update(map(Path, ("LICENSE.txt", "COPYRIGHT.txt")))
+files.update(map(Path, ("LICENSE.txt", "COPYRIGHT.txt", "README.md")))
 runtime = [
     "amd_fidelityfx_framegeneration_vk.dll", "amd_fidelityfx_loader_vk.dll",
     "AMD-FSR-LICENSE.md", "AMD-FSR-THIRD-PARTY.md", "sl.interposer.dll",
