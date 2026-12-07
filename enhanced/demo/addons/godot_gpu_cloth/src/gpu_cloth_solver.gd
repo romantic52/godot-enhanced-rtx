@@ -38,6 +38,37 @@ extends Node3D
 @export_range(0, 3) var cloth_weight_channel: int = 0:
 	set(v): cloth_weight_channel = v; update_gizmos()
 
+@export_group("Garment")
+@export var fabric: FabricMaterial
+@export_range(0.0, 0.3, 0.001) var seam_opening_limit := 0.0
+@export var pinned_vertices := PackedInt32Array()
+@export var shared_reference: NodePath
+@export_range(0.0, 100.0) var low_detail_distance := 12.0
+var _seams: Array[Vector2i] = []
+var _damage_buffer: RID
+var _grab_buffer: RID
+var _grab_id := -1
+var _grab_target := Vector3.ZERO
+
+func grab_particle(id: int, world_target: Vector3) -> void:
+	if id >= 0 and id < _particle_count:
+		_grab_id = id
+		_grab_target = _ref_node.to_local(world_target)
+
+func release_grab() -> void:
+	_grab_id = -1
+
+signal snapshot_ready(positions: PackedFloat32Array, damage: PackedInt32Array)
+
+func request_snapshot() -> void:
+	if _gpu_init_done:
+		RenderingServer.call_on_render_thread(_read_snapshot)
+
+func _read_snapshot() -> void:
+	var positions := _rd.buffer_get_data(_positions_buffer).to_float32_array()
+	var damage := _rd.buffer_get_data(_damage_buffer).to_int32_array()
+	snapshot_ready.emit.call_deferred(positions, damage)
+
 @export_group("Physics")
 ## Acceleration applied to free particles each substep, in **world** space (m/s²).
 ## The simulation transforms it to the solver/skeleton local frame each frame,
@@ -580,6 +611,8 @@ func _ready() -> void:
 
 	set_process_priority(100)
 	print("[GPUCloth] ── Initializing GPUClothSolver ──────────────────────────")
+	if fabric:
+		fabric.apply(self)
 	_initialize()
 
 
@@ -615,8 +648,14 @@ func _exit_tree() -> void:
 	# Capture every RID into a list so the lambda stays safe after this node is freed.
 	# Hazard 8 — every free_rid must run on the render thread that owns the main RD.
 	var rids: Array = [
+		_skin_uniform_set, _predict_uniform_set, _solve_uniform_set,
+		_update_uniform_set, _collide_uniform_set, _warm_start_uniform_set,
+		_normals_uniform_set, _output_uniform_set,
+		_fishing_uniform_set, _pin_override_uniform_set,
+		_skin_collide_uniform_set, _collide_tris_uniform_set, _skin_collide_tris_uniform_set,
+		_self_collide_uniform_set,
 		_positions_buffer, _predicted_buffer, _velocities_buffer,
-		_constraints_buffer, _colliders_buffer,
+		_constraints_buffer, _colliders_buffer, _damage_buffer, _grab_buffer,
 		_rest_positions_buffer, _bone_indices_buffer, _bone_weights_skin_buffer,
 		_bone_transforms_buffer, _skinned_targets_buffer, _cloth_weights_buffer,
 		_face_normals_buffer, _indices_gpu_buffer,
@@ -626,12 +665,6 @@ func _exit_tree() -> void:
 		_lambda_buffer,
 		_positions_img_rid, _normals_img_rid,
 		_collider_tri_buffer,
-		_skin_uniform_set, _predict_uniform_set, _solve_uniform_set,
-		_update_uniform_set, _collide_uniform_set, _warm_start_uniform_set,
-		_normals_uniform_set, _output_uniform_set,
-		_fishing_uniform_set, _pin_override_uniform_set,
-		_skin_collide_uniform_set, _collide_tris_uniform_set, _skin_collide_tris_uniform_set,
-		_self_collide_uniform_set,
 		_skin_pipeline, _predict_pipeline, _solve_pipeline,
 		_update_pipeline, _collide_pipeline, _warm_start_pipeline,
 		_normals_pipeline, _output_pipeline,
@@ -654,15 +687,20 @@ func _exit_tree() -> void:
 	# peer with _gpu_init_done == false (or one that's been queued for delete)
 	# has already either freed its buffers or is about to — skip its uniform
 	# sets to avoid the cascade.
+	for parameter in ["positions_tex", "normals_tex", "welded_index_tex"]:
+		_surf_mat.set_shader_parameter(parameter, null)
+	_surf_mat.set_shader_parameter("gpu_driven", false)
+	for wrapper in [_positions_tex, _normals_tex, _welded_index_tex]:
+		wrapper.texture_rd_rid = RID()
 	for p in _peers:
 		var peer: Object = p.solver
 		var peer_alive: bool = is_instance_valid(peer) and peer._gpu_init_done
 		if not peer_alive:
 			continue
 		if p.uniform_set.is_valid():
-			rids.append(p.uniform_set)
+			rids.push_front(p.uniform_set)
 		if p.has("sanitize_uniform_set") and p.sanitize_uniform_set.is_valid():
-			rids.append(p.sanitize_uniform_set)
+			rids.push_front(p.sanitize_uniform_set)
 	RenderingServer.call_on_render_thread(func() -> void:
 		var rd := RenderingServer.get_rendering_device()
 		if not rd:
@@ -716,6 +754,8 @@ func _initialize() -> void:
 	_skin = _mesh_instance_node.get_skin()
 	_use_skinning = (_skeleton_node != null and _skin != null)
 	_ref_node = _skeleton_node if _use_skinning else (self as Node3D)
+	if not _use_skinning and not shared_reference.is_empty():
+		_ref_node = get_node(shared_reference) as Node3D
 	if _use_skinning:
 		_bind_count = _skin.get_bind_count()
 		print("[GPUCloth] Skeleton: %s  bones: %d  Skin binds: %d" % [
@@ -753,8 +793,8 @@ func _initialize() -> void:
 		push_error("[GPUCloth] target_mesh has no valid triangle geometry.")
 		return
 	if raw_colors.is_empty():
-		push_error("[GPUCloth] target_mesh has no vertex color (ARRAY_COLOR). Paint cloth_weight into the R channel in Blender.")
-		return
+		raw_colors.resize(raw_vertices.size())
+		raw_colors.fill(Color.WHITE)
 	# Bone data required only when running rigged. Unrigged meshes don't need it.
 	if _use_skinning and (raw_bones.is_empty() or raw_weights.is_empty()):
 		push_error("[GPUCloth] target_mesh has no bone data but skeleton + skin are set. Either remove the skeleton/skin or paint bone weights.")
@@ -867,6 +907,24 @@ func _initialize() -> void:
 	var welded := GPUClothSolver.weld_vertices(_src_vertices, weld_epsilon)
 	_welded_positions   = welded.welded_positions
 	_original_to_welded = welded.original_to_welded
+	if seam_opening_limit > 0.0:
+		var first_uv := {}
+		var panels := {}
+		for i in _original_to_welded.size():
+			var base := _original_to_welded[i]
+			var uv := Vector2i((_src_uvs[i] * 10000.0).round())
+			if not first_uv.has(base):
+				first_uv[base] = uv
+			elif first_uv[base] != uv:
+				var key := Vector3i(base, uv.x, uv.y)
+				if not panels.has(key):
+					panels[key] = _welded_positions.size()
+					_seams.append(Vector2i(base, _welded_positions.size()))
+					_welded_positions.append(_welded_positions[base])
+				_original_to_welded[i] = panels[key]
+	for i in pinned_vertices:
+		if i >= 0 and i < _src_colors.size():
+			_src_colors[i][cloth_weight_channel] = 0.0
 	_particle_count = _welded_positions.size()
 	print("[GPUCloth] Welded particles: %d (from %d render verts)" % [_particle_count, _render_vert_count])
 
@@ -1262,6 +1320,8 @@ func _initialize() -> void:
 	var v3_paths: Array[String] = [
 		_plugin_dir + "/shaders/cloth_surface_textured.gdshader",
 		_plugin_dir + "/shaders/cloth_surface.gdshader",
+		_plugin_dir + "/shaders/fabric.gdshader",
+		_plugin_dir + "/shaders/fabric_opaque.gdshader",
 	]
 	var fallback_path: String = v3_paths[0]
 	var base_mat: ShaderMaterial = null
@@ -1426,6 +1486,10 @@ func _gpu_do_init(init_data: Dictionary) -> void:
 	_positions_buffer         = _rd.storage_buffer_create(pos_bytes.size(),       pos_bytes)
 	_predicted_buffer         = _rd.storage_buffer_create(pos_bytes.size(),       pos_bytes)
 	_velocities_buffer        = _rd.storage_buffer_create(vel_bytes.size(),       vel_bytes)
+	var damage := PackedByteArray()
+	damage.resize(_particle_count * 4)
+	_damage_buffer = _rd.storage_buffer_create(damage.size(), damage)
+	_grab_buffer = _rd.storage_buffer_create(16, PackedFloat32Array([0, 0, 0, -1]).to_byte_array())
 	_constraints_buffer       = _rd.storage_buffer_create(max(con_bytes.size(), 64), con_bytes)
 	# XPBD lambda buffer: one float per constraint. Initial state irrelevant —
 	# iter 0 of every substep resets via the constraint_offset MSB flag.
@@ -1544,11 +1608,13 @@ func _gpu_do_init(init_data: Dictionary) -> void:
 		_make_uniform(1, _predicted_buffer),
 		_make_uniform(2, _velocities_buffer),
 		_make_uniform(5, _skinned_targets_buffer),
+		_make_uniform(10, _grab_buffer),
 	])
 	_solve_uniform_set = _create_uniform_set(_solve_shader, [
 		_make_uniform(1, _predicted_buffer),
 		_make_uniform(3, _constraints_buffer),
 		_make_uniform(8, _lambda_buffer),
+		_make_uniform(9, _damage_buffer),
 	])
 	_update_uniform_set = _create_uniform_set(_update_shader, [
 		_make_uniform(0, _positions_buffer),
@@ -1582,6 +1648,7 @@ func _gpu_do_init(init_data: Dictionary) -> void:
 		_make_uniform(4, _vert_tri_list_buffer),
 		_make_image_uniform(5, _positions_img_rid),
 		_make_image_uniform(6, _normals_img_rid),
+		_make_uniform(9, _damage_buffer),
 	])
 	if _has_anchors:
 		_fishing_uniform_set = _create_uniform_set(_fishing_shader, [
@@ -1726,7 +1793,11 @@ func _gpu_do_warm_start() -> void:
 # ---------------------------------------------------------------------------
 
 func _simulate(delta: float) -> void:
-	var sub_dt := delta / float(substeps)
+	var camera := get_viewport().get_camera_3d()
+	var distant := camera and low_detail_distance > 0 and camera.global_position.distance_to(_mesh_instance_node.global_position) > low_detail_distance
+	var cap_substeps := maxi(1, substeps / 2) if distant else substeps
+	var cap_iters := maxi(1, solver_iterations / 2) if distant else solver_iterations
+	var sub_dt := minf(delta, 0.05) / float(cap_substeps)
 
 	var bone_bytes := _pack_bone_matrices()
 	var col_bytes  := _pack_colliders() if _collider_count > 0 else PackedByteArray()
@@ -1751,7 +1822,7 @@ func _simulate(delta: float) -> void:
 	# scene tree produces the same "cape lags behind character" effect.
 	var delta_world := _ref_node.global_position - _prev_skel_world_pos
 	var delta_local := _ref_node.global_transform.basis.inverse() * delta_world
-	var inertia_sub := delta_local * inertia_scale / float(substeps)
+	var inertia_sub := delta_local * inertia_scale / float(cap_substeps)
 	_prev_skel_world_pos = _ref_node.global_position
 
 	# Rotational inertia. Same reference-frame logic — ref-local positions ride
@@ -1760,7 +1831,7 @@ func _simulate(delta: float) -> void:
 	# particles were last frame", in ref-local.
 	var counter_basis: Basis = (_ref_node.global_transform.basis.inverse() * _prev_skel_world_basis).orthonormalized()
 	var q_full: Quaternion = counter_basis.get_rotation_quaternion()
-	var q_per_sub: Quaternion = Quaternion.IDENTITY.slerp(q_full, 1.0 / float(substeps))
+	var q_per_sub: Quaternion = Quaternion.IDENTITY.slerp(q_full, 1.0 / float(cap_substeps))
 	q_per_sub = Quaternion.IDENTITY.slerp(q_per_sub, rotational_inertia_scale)
 	_prev_skel_world_basis = _ref_node.global_transform.basis
 
@@ -1802,7 +1873,7 @@ func _simulate(delta: float) -> void:
 	_pbd_push.encode_float(48, local_wind.x)
 	_pbd_push.encode_float(52, local_wind.y)
 	_pbd_push.encode_float(56, local_wind.z)
-	_pbd_push.encode_float(60, 1.0 / float(substeps))
+	_pbd_push.encode_float(60, 1.0 / float(cap_substeps))
 	# Rotational counter-rotation quaternion (predict-only; padding for others).
 	_pbd_push.encode_float(64, q_per_sub.x)
 	_pbd_push.encode_float(68, q_per_sub.y)
@@ -1817,12 +1888,11 @@ func _simulate(delta: float) -> void:
 	var push_copy        := _pbd_push.duplicate()
 	var pin_bytes_copy   := _pin_overrides_bytes.duplicate() if _has_anchors else PackedByteArray()
 	var nflip            := -1.0 if flip_normals else 1.0
-	var cap_substeps     := substeps
-	var cap_iters        := solver_iterations
+	var grab := PackedFloat32Array([_grab_target.x, _grab_target.y, _grab_target.z, _grab_id]).to_byte_array()
 
 	RenderingServer.call_on_render_thread(
 		_gpu_do_simulate.bind(bone_bytes, col_bytes, push_copy, pin_bytes_copy,
-			tri_bytes, nflip, cap_substeps, cap_iters))
+			tri_bytes, nflip, cap_substeps, cap_iters, grab))
 
 
 func _gpu_do_simulate(
@@ -1833,7 +1903,8 @@ func _gpu_do_simulate(
 		tri_bytes:    PackedByteArray,
 		nflip:        float,
 		p_substeps:   int,
-		p_iters:      int) -> void:
+		p_iters:      int, grab: PackedByteArray) -> void:
+	_rd.buffer_update(_grab_buffer, 0, 16, grab)
 
 	if bone_bytes.size() > 0:
 		_rd.buffer_update(_bone_transforms_buffer, 0, bone_bytes.size(), bone_bytes)
@@ -2277,6 +2348,8 @@ func _build_mesh_constraints(mesh_to_ref: Transform3D) -> PackedFloat32Array:
 	if nonmanifold > 0:
 		push_warning("[GPUCloth] %d non-manifold edges (3+ faces) skipped for bending." % nonmanifold)
 
+	for pair in _seams:
+		constraints.append([pair.x, pair.y, 0.0, -seam_opening_limit])
 	return _emit_colored_constraints(constraints)
 
 

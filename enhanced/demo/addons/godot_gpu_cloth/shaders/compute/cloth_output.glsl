@@ -26,6 +26,8 @@ layout(push_constant, std430) uniform Params {
 	float pad1; float pad2;
 };
 
+layout(set=0, binding=9, std430) readonly buffer Damage { uint damage[]; };
+
 void main() {
 	uint idx = gl_GlobalInvocationID.x;
 	if (idx >= particle_count) return;
@@ -42,5 +44,5 @@ void main() {
 	}
 	float nl = dot(normal, normal);
 	normal = (nl > 1e-8) ? normal * inversesqrt(nl) : vec3(0.0, 1.0, 0.0);
-	imageStore(normals_img, coord, vec4(normal, 0.0));
+	imageStore(normals_img, coord, vec4(normal, float(damage[idx])));
 }

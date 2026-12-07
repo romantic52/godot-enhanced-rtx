@@ -18,7 +18,7 @@
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 layout(set = 0, binding = 1, std430) restrict buffer Predicted          { vec4 predicted[];   };
-layout(set = 0, binding = 3, std430) restrict readonly buffer Constraints { vec4 constraints[]; };
+layout(set = 0, binding = 3, std430) restrict buffer Constraints { vec4 constraints[]; };
 // Per-constraint λ. Written every iter; effectively cleared on iter 0 by the
 // reset bit in constraint_offset_packed (avoids a separate clear pass).
 layout(set = 0, binding = 8, std430) restrict buffer Lambdas            { float lambdas[];    };
@@ -42,6 +42,8 @@ layout(push_constant, std430) uniform Params {
     float pad_gy, pad_gz, pad_g1, pad_g2;
 };
 
+layout(set=0, binding=9, std430) buffer Damage { uint damage[]; };
+
 void main() {
     uint idx = gl_GlobalInvocationID.x;
     if (idx >= constraint_count) return;
@@ -61,6 +63,16 @@ void main() {
 
     vec3  delta = pb - pa;
     float dist  = length(delta);
+    if (rest < 0.0) return;
+    if (compliance < 0.0) {
+        if (dist > -compliance) {
+            constraints[cidx].z = -1.0;
+            atomicOr(damage[a], 1u);
+            atomicOr(damage[b], 1u);
+            return;
+        }
+        compliance = 0.0000001;
+    }
     if (dist < 1e-7) return;
 
     float w_sum = wa + wb;

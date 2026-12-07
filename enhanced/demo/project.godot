@@ -19,6 +19,10 @@ config/features=PackedStringArray("4.8", "Forward Plus")
 window/size/viewport_width=960
 window/size/viewport_height=540
 
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/godot_gpu_cloth/plugin.cfg")
+
 [rendering]
 
 fsr_frame_generation/allow_vulkan_swapchain=true

@@ -32,11 +32,19 @@ layout(push_constant, std430) uniform Params {
     float pad_g1, pad_g2;
 };
 
+layout(set=0, binding=10, std430) readonly buffer Grip { vec4 grab; };
+
 void main() {
     uint idx = gl_GlobalInvocationID.x;
     if (idx >= particle_count) return;
 
     float w = positions[idx].w;
+
+    if (int(idx) == int(grab.w) && w > 0.0) {
+        predicted[idx] = vec4(grab.xyz, 0.0);
+        velocities[idx] = vec4(0.0);
+        return;
+    }
 
     // Anchored particle (inverse_mass == 0): track the skeleton-driven position
     // from the skin compute pass. Zero velocity so constraints don't pull it.

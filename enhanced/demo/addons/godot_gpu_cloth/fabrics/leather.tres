@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="FabricMaterial" format=3]
+
+[ext_resource type="Script" path="res://addons/godot_gpu_cloth/src/fabric_material.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+resource_name = "Leather"
+tint = Color(0.22,0.12,0.08,1)
+roughness = 0.45
+anisotropy = 0.12
+thread_density = 18
+sheerness = 0
+stretch_stiffness = 0.96
+bend_stiffness = 0.78
+seam_strength_m = 0.16

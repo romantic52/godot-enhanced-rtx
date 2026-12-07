@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="FabricMaterial" format=3]
+
+[ext_resource type="Script" path="res://addons/godot_gpu_cloth/src/fabric_material.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+resource_name = "Cotton"
+tint = Color(0.72,0.36,0.19,1)
+roughness = 0.82
+anisotropy = 0.18
+thread_density = 95
+sheerness = 0
+stretch_stiffness = 0.62
+bend_stiffness = 0.22
+seam_strength_m = 0.07
