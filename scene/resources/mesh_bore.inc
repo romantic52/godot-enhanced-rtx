@@ -85,26 +85,29 @@ static Variant mesh_clip_surface_bore(const Array &p_arrays, const TypedArray<Pl
 			for (int j = 0; j < plane_count && inner_count >= 3; j++) {
 				BoreVertex left[20], right[20];
 				int nl = 0, nr = 0;
+				bool any_outside = false;
 				BoreVertex prev = inner[inner_count - 1];
 				real_t pd = planes[j].distance_to(prev.pos);
 				for (int k = 0; k < inner_count; k++) {
 					const BoreVertex v = inner[k];
 					const real_t d = planes[j].distance_to(v.pos);
-					if ((d > 0) != (pd > 0)) {
+					if ((d > 0 && pd < 0) || (d < 0 && pd > 0)) {
 						const real_t t = pd / (pd - d);
 						const BoreVertex intersection = { prev.pos.lerp(v.pos, t), prev.weights.lerp(v.weights, t) };
 						left[nl++] = intersection;
 						right[nr++] = intersection;
 					}
-					if (d > 0) {
+					if (d >= 0) {
 						right[nr++] = v;
-					} else {
+						any_outside |= d > 0;
+					}
+					if (d <= 0) {
 						left[nl++] = v;
 					}
 					prev = v;
 					pd = d;
 				}
-				for (int k = 1; k + 1 < nr; k++) {
+				for (int k = 1; any_outside && k + 1 < nr; k++) {
 					if ((right[k].pos - right[0].pos).cross(right[k + 1].pos - right[0].pos).length_squared() >= 1e-16f) {
 						patch.push_back({ { face[0], face[1], face[2] }, { right[0], right[k], right[k + 1] } });
 					}
