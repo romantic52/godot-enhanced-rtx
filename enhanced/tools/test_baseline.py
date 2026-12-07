@@ -53,4 +53,4 @@ else:
     run("import", editor, ["--headless", "--path", project, "--import"])
     run("editor", editor, ["--editor", "--path", project, "--rendering-driver", "vulkan", "--quit-after", "60"])
     for mode in ["native", "dlss", "pt", "rr"]:
-        run(mode, editor, ["--path", project, "--rendering-driver", "vulkan", "--", "--capture", "--" + mode], capture=True)
+        run(mode, editor, ["--gpu-profile", "--path", project, "--rendering-driver", "vulkan", "--", "--capture", "--" + mode], capture=True)

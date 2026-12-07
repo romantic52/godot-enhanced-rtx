@@ -67,6 +67,10 @@ func _ready() -> void:
 	if "--capture" in args:
 		for frame in 90:
 			await RenderingServer.frame_post_draw
+		var markers := PackedStringArray()
+		for index in rd.get_captured_timestamps_count():
+			markers.append(rd.get_captured_timestamp_name(index))
+		print("render_passes=", JSON.stringify(markers))
 		var path := "user://room-%s.png" % ("rr" if "--rr" in args else "pt" if "--pt" in args else "dlss" if "--dlss" in args else "native")
 		var error := get_viewport().get_texture().get_image().save_png(path)
 		print("capture=", ProjectSettings.globalize_path(path), " result=", error)
