@@ -3278,6 +3278,9 @@
 			Number of frames a skinned or vertex-displaced deformed-mesh BLAS is kept alive in the path tracer cache after its last visible frame. Once this threshold is exceeded the BLAS and its associated buffers are freed. Increase this value if deformed meshes flicker back into view after brief occlusion; decrease it to reclaim GPU memory sooner.
 			[b]Note:[/b] Requires a restart to take effect.
 		</member>
+		<member name="rendering/pathtracing/direct_specular" type="bool" setter="" getter="" default="false">
+			Enables direct ray-traced lighting with hard shadows, environment ambient lighting, and one material-weighted reflection on glossy surfaces. Requires an enabled path tracing environment with its denoiser set to None. Set the bounce limit to at least one for reflections. Transparent layers preserve transmission and select the strongest reflection for the outgoing ray. The viewport controls the rendering resolution and temporal antialiasing independently.
+		</member>
 		<member name="rendering/pathtracing/dynamic_blas_build_triangle_budget" type="int" setter="" getter="" default="500000">
 			Maximum number of triangles in full BLAS builds of dynamic geometry (GPU particles, camera-facing MultiMeshes) per frame, shared by all viewports. Items that need a periodic rebuild fall back to a refit once this budget is spent.
 		</member>

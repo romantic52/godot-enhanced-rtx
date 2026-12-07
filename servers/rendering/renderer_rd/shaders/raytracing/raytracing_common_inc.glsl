@@ -9,6 +9,7 @@ layout(constant_id = 0) const uint RT_FLAGS = 0u;
 
 #define RT_FLAG_DLSS_RR_ENABLED (1u << 1)
 #define RT_FLAG_FOG_ENABLED (1u << 2)
+#define RT_DIRECT_SPECULAR ((RT_FLAGS & (1u << 9)) != 0u)
 #define RT_FLAG_DEPTH_COMPOSITE_ENABLED (1u << 5)
 #define RT_FLAG_VOLUMETRIC_FOG_ENABLED (1u << 7)
 

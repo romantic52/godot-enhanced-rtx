@@ -626,6 +626,9 @@ vec3 shade_local_surface(HitData h, MaterialResult m, vec3 N, vec3 V, bool p_is_
 	vec3 hit_pos_offset = offset_ray_origin(h.hit_pos, h.geometry_normal);
 	uint layers = geometries[h.geometry_idx].layers;
 	uint shadow_mask = rt_receiver_shadow_mask(h.geometry_idx);
+	if (RT_DIRECT_SPECULAR) {
+		return lit + ambient_approx(N, V, m, material) + lights_direct_specular(hit_pos_offset, N, V, material, layers, shadow_mask, rng_state);
+	}
 	if (RT_GET_MAX_BOUNCES() == 0u) {
 		// Direct only: one ray per light group, plus the rasterizer's ambient.
 		lit += lights_evaluate_direct_lighting_per_group(hit_pos_offset, N, V, material,
@@ -651,6 +654,22 @@ bool sample_surface_continuation(HitData h, MaterialResult m, vec3 N, vec3 V, in
 	MaterialProperties material = material_properties_from_result(h, m, N, V);
 	vec3 specular_f0 = baseColorToSpecularF0(material.baseColor, material.metalness, material.dielectricF0);
 	vec3 diffuse_reflectance = baseColorToDiffuseReflectance(material.baseColor, material.metalness);
+	if (RT_DIRECT_SPECULAR) {
+		float gloss = 1.0 - smoothstep(0.26, 0.54, material.roughness);
+		vec3 weight = mix(specular_f0, vec3(1.0), pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0)) * gloss;
+		if (total_bounces > 0u || max(weight.r, max(weight.g, weight.b)) < 0.025) {
+			return false;
+		}
+		vec3 reflected = reflect(-V, N);
+		if (dot(reflected, h.geometry_normal) <= 0.0) {
+			reflected = reflect(-V, h.geometry_normal);
+		}
+		ps.next_ray_dir = reflected;
+		ps.offset_normal = h.geometry_normal;
+		ps.throughput *= weight;
+		ps.packed_bounces_flags = inc_total_bounce(ps.packed_bounces_flags) & ~LAST_BOUNCE_DIFFUSE_FLAG;
+		return true;
+	}
 	float specular_lum = luminance(specular_f0);
 	float diffuse_lum = luminance(diffuse_reflectance);
 
@@ -907,7 +926,10 @@ void shade_and_bounce(HitData h, MaterialResult m) {
 		ps.packed_bounces_flags &= ~PEEL_HAS_CONTINUATION_FLAG;
 		// Continue with probability continuation_alpha rather than scaling throughput by
 		// it, so faint layers rarely spawn a full indirect path.
-		if (rand(ps.rng_state) < continuation_alpha && sample_surface_continuation(h, m, N, V, ps)) {
+		if (RT_DIRECT_SPECULAR) {
+			ps.throughput *= continuation_alpha;
+		}
+		if ((RT_DIRECT_SPECULAR ? continuation_alpha > 0.0 : rand(ps.rng_state) < continuation_alpha) && sample_surface_continuation(h, m, N, V, ps)) {
 			ps.packed_bounces_flags |= PEEL_HAS_CONTINUATION_FLAG;
 		}
 		path_pack(payload, ps);

@@ -471,7 +471,11 @@ void RenderForwardClusteredPT::_render_scene(RenderDataRD *p_render_data, const 
 		// Ensure raytracing output textures exist.
 		raytracing->rt_ensure_textures(rb.ptr());
 
-		RENDER_TIMESTAMP("Pathtracer");
+		if (rt_flags & SceneShaderRaytracing::RT_FLAG_DIRECT_SPECULAR) {
+			RENDER_TIMESTAMP("Direct RT and Specular Reflections");
+		} else {
+			RENDER_TIMESTAMP("Pathtracer");
+		}
 
 		// rt_flags was computed at TLAS-build time above and matches what
 		// update_uniform_set used, so pipeline + uniform set stay in sync.

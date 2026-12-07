@@ -5752,7 +5752,14 @@ RID RenderRaytracing::update_uniform_set(RTViewportState *p_state, const RenderD
 
 		// --- Light gathering ---
 		uint32_t rt_light_count = 0;
-		RT_LightData rt_light_data[RT_LIGHTS_MAX] = {};
+		// Conservative per-axis masks for deterministic direct lighting. Edge bins
+		// extend to infinity, so out-of-grid reflected hits remain valid.
+		struct {
+			RT_LightData lights[RT_LIGHTS_MAX];
+			uint32_t masks[3][32][2];
+			float origin[4];
+		} light_block = {};
+		RT_LightData *rt_light_data = light_block.lights;
 
 		rt_light_count = gather_lights(p_render_data, p_state, rt_light_data, RT_LIGHTS_MAX);
 
@@ -5761,12 +5768,27 @@ RID RenderRaytracing::update_uniform_set(RTViewportState *p_state, const RenderD
 
 		// Upload light buffer.
 		{
-			uint32_t buf_size = RT_LIGHTS_MAX * sizeof(RT_LightData);
+			uint32_t buf_size = sizeof(light_block);
+			if (p_rt_flags & SceneShaderRaytracing::RT_FLAG_DIRECT_SPECULAR) {
+				const Vector3 camera = p_render_data->scene_data->cam_transform.origin;
+				for (int axis = 0; axis < 3; axis++) {
+					light_block.origin[axis] = Math::floor(camera[axis] * 0.25f) * 4.0f - 64.0f;
+					for (uint32_t i = 0; i < rt_light_count; i++) {
+						const RT_LightData &light = rt_light_data[i];
+						const float center = light.position[axis] - light_block.origin[axis];
+						const int begin = light.range > 0 ? CLAMP(int(Math::floor((center - light.range) * 0.25f)), 0, 31) : 0;
+						const int end = light.range > 0 ? CLAMP(int(Math::floor((center + light.range) * 0.25f)), 0, 31) : 31;
+						for (int bin = begin; bin <= end; bin++) {
+							light_block.masks[axis][bin][i / 32] |= 1u << (i % 32);
+						}
+					}
+				}
+			}
 			if (!p_state->light_buffer.is_valid()) {
 				p_state->light_buffer = RD::get_singleton()->storage_buffer_create(buf_size);
 				RD::get_singleton()->set_resource_name(p_state->light_buffer, "RT Light Buffer");
 			}
-			RD::get_singleton()->buffer_update(p_state->light_buffer, 0, buf_size, rt_light_data);
+			RD::get_singleton()->buffer_update(p_state->light_buffer, 0, buf_size, &light_block);
 		}
 
 		if (!p_state->params_buffer.is_valid()) {

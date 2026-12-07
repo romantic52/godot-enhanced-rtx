@@ -69,7 +69,9 @@ void continuation_reservoir_add(inout ContinuationReservoir r, PathState candida
 		return;
 	}
 	r.total_weight += weight;
-	if (!r.has_selection || rand(rng_state) < weight / r.total_weight) {
+	// The direct integrator takes one stable reflection ray for the dominant
+	// layer. The full path tracer samples the unbiased mixture.
+	if (!r.has_selection || (RT_DIRECT_SPECULAR ? weight > r.selected_weight : rand(rng_state) < weight / r.total_weight)) {
 		r.selected = candidate;
 		r.selected_weight = weight;
 		r.has_selection = true;
@@ -359,7 +361,9 @@ void main() {
 					continuation_reservoir_add(continuation, opaque_continuation, continuation_rng);
 					if (continuation.has_selection) {
 						ps = continuation.selected;
-						ps.throughput *= continuation.total_weight / continuation.selected_weight;
+						if (!RT_DIRECT_SPECULAR) {
+							ps.throughput *= continuation.total_weight / continuation.selected_weight;
+						}
 						ps.radiance = resolved_radiance;
 						ps.rng_state = continuation_rng;
 						opaque_terminated = false;
@@ -385,7 +389,7 @@ void main() {
 #endif
 			}
 
-			if (opaque_terminated || !russian_roulette_survives(bounce + 1u, ps)) {
+			if (opaque_terminated || (!RT_DIRECT_SPECULAR && !russian_roulette_survives(bounce + 1u, ps))) {
 				break;
 			}
 			// Reconstruct the next ray origin from the current ray + hit distance, apply bias

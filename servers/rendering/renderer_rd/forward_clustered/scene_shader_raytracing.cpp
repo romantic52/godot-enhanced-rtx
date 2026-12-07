@@ -735,6 +735,8 @@ uint32_t SceneShaderRaytracing::compute_rt_flags(RID p_environment, bool p_fog_e
 		max_bounces = MAX(0, env_storage->environment_get_pathtracing_max_bounces(p_environment));
 		if (get_effective_denoiser(p_environment) == RSE::PT_DENOISER_DLSS_RAY_RECONSTRUCTION) {
 			flags |= RT_FLAG_DLSS_RR_ENABLED;
+		} else if (GLOBAL_GET("rendering/pathtracing/direct_specular")) {
+			flags |= RT_FLAG_DIRECT_SPECULAR | RT_FLAG_RAY_QUERY_SHADOWS_ENABLED;
 		}
 	}
 

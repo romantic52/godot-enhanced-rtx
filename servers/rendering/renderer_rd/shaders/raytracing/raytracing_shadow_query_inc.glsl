@@ -55,6 +55,12 @@ vec3 ray_query_shadow_transmittance(vec3 origin, vec3 direction, float t_min, fl
 		}
 
 		vec4 surface = ray_query_surface(geometry_idx, rayQueryGetIntersectionPrimitiveIndexEXT(shadow_rq, false), rayQueryGetIntersectionBarycentricsEXT(shadow_rq, false), lod);
+		#ifdef RT_DIRECT_SPECULAR
+		if (RT_DIRECT_SPECULAR && transparent_shadow) {
+			transmittance *= (1.0 - surface.a) * mix(vec3(1.0), surface.rgb, surface.a);
+			continue;
+		}
+#endif
 		if (transparent_shadow && rand(rng_state) >= surface.a) {
 			transmittance *= mix(vec3(1.0), surface.rgb, surface.a);
 		} else if (transparent_shadow || surface.a >= 0.5) {

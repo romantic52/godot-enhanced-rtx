@@ -63,7 +63,9 @@ struct RTLightData {
 #endif
 
 layout(set = 0, binding = RT_LIGHT_BUFFER_BINDING, std430) readonly buffer LightBuffer {
-	RTLightPacked rt_light_buffer[];
+	RTLightPacked rt_light_buffer[64];
+	uvec2 direct_light_masks[96];
+	vec4 direct_grid_origin;
 };
 
 layout(set = 0, binding = 40) uniform sampler rt_light_projector_sampler;
@@ -468,6 +470,31 @@ vec3 lights_evaluate_directional(RTLightData light, vec3 hit_pos, vec3 N, vec3 V
 	float indirect_mul = is_indirect_bounce ? light.indirect_energy : 1.0;
 
 	return brdf_value * light.emission * shadow_transmittance * indirect_mul;
+}
+
+// Enumerate only lights whose range overlaps this point on all three axes.
+vec3 lights_direct_specular(vec3 pos, vec3 N, vec3 V, MaterialProperties material, uint layers, uint shadow_mask, inout uint rng_state) {
+	ivec3 bin = clamp(ivec3(floor((pos - direct_grid_origin.xyz) * 0.25)), ivec3(0), ivec3(31));
+	uvec2 mask = direct_light_masks[bin.x] & direct_light_masks[32 + bin.y] & direct_light_masks[64 + bin.z];
+	vec3 sum = vec3(0.0);
+	for (uint half_idx = 0u; half_idx < 2u; half_idx++) {
+		uint bits = mask[half_idx];
+		while (bits != 0u) {
+			uint idx = half_idx * 32u + uint(findLSB(bits));
+			bits &= bits - 1u;
+			RTLightData light = lights_get(idx);
+			if ((light.light_masks & layers & 0xFFFFFu) == 0u) {
+				continue;
+			}
+			light.radius = 0.0;
+			if (light.type == RT_LIGHT_TYPE_DIRECTIONAL) {
+				sum += lights_evaluate_directional(light, pos, N, V, material, rng_state, false, shadow_mask);
+			} else if (dot(N, light.position - pos) > 0.0 || godotShadesBackfacingLight(material)) {
+				sum += lights_evaluate_positional(light, pos, N, V, material, rng_state, false, shadow_mask);
+			}
+		}
+	}
+	return sum;
 }
 
 // NEE with one shadow ray to a single light selected among all lights.
