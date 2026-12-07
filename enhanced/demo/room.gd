@@ -64,6 +64,13 @@ func _ready() -> void:
 		get_viewport().scaling_3d_scale = 0.66
 	environment.pathtracing_denoiser = RenderingServer.PT_DENOISER_DLSS_RAY_RECONSTRUCTION if "--rr" in args else RenderingServer.PT_DENOISER_NONE
 	environment.pathtracing_enabled = "--pt" in args or "--rr" in args
+	if args.is_empty():
+		var manager := preload("addons/enhanced_graphics/graphics_manager.gd").new()
+		manager.environment = environment
+		add_child(manager)
+		var menu := preload("addons/enhanced_graphics/settings_menu.gd").new()
+		menu.manager = manager
+		add_child(menu)
 	if "--fg-test" in args:
 		await preload("frame_generation_test.gd").run(self, sphere)
 		return
