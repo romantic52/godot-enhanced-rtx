@@ -575,7 +575,15 @@ bool surface_is_unshaded(uint geometry_idx) {
 // Ambient and reflection lighting for max_bounces == 0, which never traces the
 // sky. Mirrors the rasterizer (scene_forward_clustered.glsl): ambient source,
 // sky contribution, reflection source, specular occlusion and DFG weighting.
-vec3 ambient_approx(vec3 N, vec3 V, MaterialResult m, MaterialProperties material) {
+// Split the specular lobe between a single local reflection and the prefiltered sky.
+// Broad lobes are cheap to evaluate as IBL and too noisy to resolve with one ray.
+float direct_reflection_share(MaterialProperties material, vec3 f0, float NdotV) {
+	float rough_share = 1.0 - smoothstep(0.16, 0.5, material.roughness);
+	vec3 fresnel = evalFresnel(f0, godotF90(f0, material.metalness), clamp(NdotV, 0.0, 1.0));
+	return rough_share * smoothstep(0.01, 0.035, max(fresnel.r, max(fresnel.g, fresnel.b)));
+}
+
+vec3 ambient_approx(vec3 N, vec3 V, MaterialResult m, MaterialProperties material, float p_sky_specular_share) {
 	uint flags = scene_data_block.data.flags;
 	vec4 ambient_color_energy = scene_data_block.data.ambient_light_color_energy;
 	float sky_scale = scene_data_block.data.IBL_exposure_normalization * ambient_color_energy.a;
@@ -591,7 +599,7 @@ vec3 ambient_approx(vec3 N, vec3 V, MaterialResult m, MaterialProperties materia
 	}
 
 	vec3 specular = vec3(0.0);
-	if ((flags & SCENE_DATA_FLAGS_USE_REFLECTION_CUBEMAP) != 0u) {
+	if ((flags & SCENE_DATA_FLAGS_USE_REFLECTION_CUBEMAP) != 0u && p_sky_specular_share > 0.0) {
 		vec3 ref_vec = mix(reflect(-V, N), N, roughness * roughness);
 		float horizon = min(1.0 + dot(ref_vec, N), 1.0);
 		specular = radiance_octmap_sample(rt_sky_oct_uv(ref_vec), sqrt(roughness)) * sky_scale * horizon * horizon;
@@ -611,11 +619,11 @@ vec3 ambient_approx(vec3 N, vec3 V, MaterialResult m, MaterialProperties materia
 		}
 	}
 
-	return baseColorToDiffuseReflectance(material.baseColor, material.metalness) * ambient + specular;
+	return baseColorToDiffuseReflectance(material.baseColor, material.metalness) * ambient + specular * p_sky_specular_share;
 }
 
-// p_is_indirect: the path made a diffuse bounce, scaling lights by indirect_energy and emission by emission_indirect.
-vec3 shade_local_surface(HitData h, MaterialResult m, vec3 N, vec3 V, bool p_is_indirect, inout uint rng_state) {
+vec3 shade_local_surface(HitData h, MaterialResult m, vec3 N, vec3 V, uint p_bounce_flags, inout uint rng_state) {
+	bool p_is_indirect = get_diffuse_bounces(p_bounce_flags) > 0u;
 	float emission_weight = p_is_indirect ? m.emission_indirect : 1.0;
 	if (surface_is_unshaded(h.geometry_idx)) {
 		return (m.albedo + m.emissive) * emission_weight;
@@ -627,13 +635,18 @@ vec3 shade_local_surface(HitData h, MaterialResult m, vec3 N, vec3 V, bool p_is_
 	uint layers = geometries[h.geometry_idx].layers;
 	uint shadow_mask = rt_receiver_shadow_mask(h.geometry_idx);
 	if (RT_DIRECT_SPECULAR) {
-		return lit + ambient_approx(N, V, m, material) + lights_direct_specular(hit_pos_offset, N, V, material, layers, shadow_mask, rng_state);
+		float ray_share = 0.0;
+		if (get_total_bounces(p_bounce_flags) == 0u && RT_GET_MAX_BOUNCES() > 0u) {
+			vec3 f0 = baseColorToSpecularF0(material.baseColor, material.metalness, material.dielectricF0);
+			ray_share = direct_reflection_share(material, f0, dot(N, V));
+		}
+		return lit + ambient_approx(N, V, m, material, 1.0 - ray_share) + lights_direct_specular(hit_pos_offset, N, V, material, layers, shadow_mask, rng_state);
 	}
 	if (RT_GET_MAX_BOUNCES() == 0u) {
 		// Direct only: one ray per light group, plus the rasterizer's ambient.
 		lit += lights_evaluate_direct_lighting_per_group(hit_pos_offset, N, V, material,
 				rng_state, p_is_indirect, light_count, layers, shadow_mask);
-		lit += ambient_approx(N, V, m, material);
+		lit += ambient_approx(N, V, m, material, 1.0);
 	} else {
 		lit += lights_evaluate_direct_lighting(hit_pos_offset, N, V, material,
 				rng_state, p_is_indirect, light_count, layers, shadow_mask);
@@ -655,18 +668,34 @@ bool sample_surface_continuation(HitData h, MaterialResult m, vec3 N, vec3 V, in
 	vec3 specular_f0 = baseColorToSpecularF0(material.baseColor, material.metalness, material.dielectricF0);
 	vec3 diffuse_reflectance = baseColorToDiffuseReflectance(material.baseColor, material.metalness);
 	if (RT_DIRECT_SPECULAR) {
-		float gloss = 1.0 - smoothstep(0.26, 0.54, material.roughness);
-		vec3 weight = mix(specular_f0, vec3(1.0), pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0)) * gloss;
-		if (total_bounces > 0u || max(weight.r, max(weight.g, weight.b)) < 0.025) {
+		float share = direct_reflection_share(material, specular_f0, dot(N, V));
+		if (total_bounces > 0u || share <= 0.0) {
 			return false;
 		}
-		vec3 reflected = reflect(-V, N);
-		if (dot(reflected, h.geometry_normal) <= 0.0) {
-			reflected = reflect(-V, h.geometry_normal);
+
+		vec3 reflected;
+		vec3 weight;
+		if (material.roughness <= SINGULAR_ROUGHNESS_MAX) {
+			reflected = reflect(-V, N);
+			if (dot(reflected, h.geometry_normal) <= 0.0) {
+				reflected = reflect(-V, h.geometry_normal);
+			}
+			weight = evalFresnel(specular_f0, godotF90(specular_f0, material.metalness), clamp(dot(N, V), 0.0, 1.0));
+		} else {
+			ps.packed_bounces_flags |= NON_SINGULAR_PATH_FLAG;
+			// A 16-point Hammersley sequence interleaved across a 4x4 tile.
+			// Native TAA integrates the GGX directions without adding secondary rays.
+			uvec2 pixel = gl_LaunchIDEXT.xy;
+			uint phase = (uint(get_rt_param(RT_PARAM_FRAME_INDEX)) * 5u + (pixel.x & 3u) * 4u + (pixel.y & 3u)) & 15u;
+			vec2 u = vec2((float(phase) + 0.5) / 16.0, float(bitfieldReverse(phase) >> 28u) / 16.0 + 1.0 / 32.0);
+			if (!evalIndirectCombinedBRDF(u, N, h.geometry_normal, V, material, SPECULAR_TYPE, reflected, weight, vec4(0.0))) {
+				return false;
+			}
 		}
+
 		ps.next_ray_dir = reflected;
 		ps.offset_normal = h.geometry_normal;
-		ps.throughput *= weight;
+		ps.throughput *= weight * share;
 		ps.packed_bounces_flags = inc_total_bounce(ps.packed_bounces_flags) & ~LAST_BOUNCE_DIFFUSE_FLAG;
 		return true;
 	}
@@ -882,7 +911,7 @@ void shade_and_bounce(HitData h, MaterialResult m) {
 			ps.throughput = fogged_throughput;
 			path_pack(payload, ps);
 			vec3 lit = shade_local_surface(h, m, N, V,
-					get_diffuse_bounces(ps.packed_bounces_flags) > 0u, ps.rng_state);
+					ps.packed_bounces_flags, ps.rng_state);
 			float source_alpha = (bclass == RT_BLEND_CLASS_PREMULT) ? 1.0 : material_alpha;
 			vec3 contribution = ps.throughput * source_alpha * lit;
 			if (bclass == RT_BLEND_CLASS_SUB) {
@@ -937,13 +966,11 @@ void shade_and_bounce(HitData h, MaterialResult m) {
 	}
 
 	uint total_bounces = get_total_bounces(ps.packed_bounces_flags);
-	uint diffuse_bounces = get_diffuse_bounces(ps.packed_bounces_flags);
-
 	// Environment fog for this ray segment (before surface contribution).
 	apply_segment_fog(gl_HitTEXT, rt_entry_material_flags(h.geometry_idx), total_bounces == 0u, ps.radiance, ps.throughput);
 
 	path_pack(payload, ps);
-	ps.radiance += ps.throughput * shade_local_surface(h, m, N, V, diffuse_bounces > 0u, ps.rng_state);
+	ps.radiance += ps.throughput * shade_local_surface(h, m, N, V, ps.packed_bounces_flags, ps.rng_state);
 
 	// =================================================================
 	// DLSS Ray Reconstruction output (primary ray, sample 0 only)
