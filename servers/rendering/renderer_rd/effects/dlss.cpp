@@ -36,11 +36,67 @@
 
 #ifdef ENABLE_DLSS
 #include "drivers/streamline/streamline_context.h"
+#endif
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
-#endif
 
 using namespace RendererRD;
+
+DLSSEffect::DLSSEffect() {
+}
+
+DLSSEffect::~DLSSEffect() {
+	// Deinitialize motion vector decode
+	if (shaders.mvec_decode_version.is_valid()) {
+		shaders.mvec_decode_shader.version_free(shaders.mvec_decode_version);
+	}
+}
+
+void DLSSEffect::decode_motion_vectors(RID velocity, RID depth, const Projection &reprojection) {
+	if (shaders.mvec_decode_version.is_null()) {
+		// Initialize motion vector decode shader
+		Vector<String> modes;
+		modes.push_back("\n");
+		shaders.mvec_decode_shader.initialize(modes, "");
+		shaders.mvec_decode_version = shaders.mvec_decode_shader.version_create();
+		shaders.mvec_decode_pipeline = RD::get_singleton()->compute_pipeline_create(shaders.mvec_decode_shader.version_get_shader(shaders.mvec_decode_version, 0));
+		RD::get_singleton()->set_resource_name(shaders.mvec_decode_pipeline, "Motion Vector Decode Pipeline");
+	}
+	RD::get_singleton()->draw_command_begin_label("Decode Invalid Motion Vectors");
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	ERR_FAIL_NULL(material_storage);
+
+	// setup our uniforms
+	RD::Uniform u_velocity_image(RD::UNIFORM_TYPE_IMAGE, 0, velocity);
+	RD::Uniform u_depth_texture(RD::UNIFORM_TYPE_TEXTURE, 0, depth);
+
+	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+
+	RID shader = shaders.mvec_decode_shader.version_get_shader(shaders.mvec_decode_version, 0);
+	ERR_FAIL_COND(shader.is_null());
+
+	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, shaders.mvec_decode_pipeline);
+	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_velocity_image), 0);
+	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_depth_texture), 1);
+
+	auto texture_format = RD::get_singleton()->texture_get_format(velocity);
+
+	float push_constants[20];
+	push_constants[0] = texture_format.width;
+	push_constants[1] = texture_format.height;
+	push_constants[2] = 0.0f;
+	push_constants[3] = 0.0f;
+	MaterialStorage::store_camera(reprojection, push_constants + 4);
+	RD::get_singleton()->compute_list_set_push_constant(compute_list, push_constants, sizeof(push_constants));
+
+	RD::get_singleton()->compute_list_dispatch_threads(compute_list, texture_format.width, texture_format.height, 1);
+	RD::get_singleton()->compute_list_add_barrier(compute_list);
+
+	RD::get_singleton()->compute_list_end();
+	RD::get_singleton()->draw_command_end_label();
+}
 
 #ifdef ENABLE_DLSS
 
@@ -157,21 +213,6 @@ DLSSContextInner::DLSSContextInner() {
 	g_dlss_freeViewportIndices.remove_at(g_dlss_freeViewportIndices.size() - 1);
 }
 
-DLSSEffect::DLSSEffect() {
-	// Initialize motion vector decode shader
-	Vector<String> modes;
-	modes.push_back("\n");
-	shaders.mvec_decode_shader.initialize(modes, "");
-	shaders.mvec_decode_version = shaders.mvec_decode_shader.version_create();
-	shaders.mvec_decode_pipeline = RD::get_singleton()->compute_pipeline_create(shaders.mvec_decode_shader.version_get_shader(shaders.mvec_decode_version, 0));
-	RD::get_singleton()->set_resource_name(shaders.mvec_decode_pipeline, "DLSS Motion Vector Decode Pipeline");
-}
-
-DLSSEffect::~DLSSEffect() {
-	// Deinitialize motion vector decode
-	shaders.mvec_decode_shader.version_free(shaders.mvec_decode_version);
-}
-
 DLSSContext *DLSSEffect::create_context(Size2i p_internal_size, Size2i p_target_size) {
 	DLSSContextInner *context = memnew(RendererRD::DLSSContextInner);
 
@@ -228,43 +269,7 @@ void DLSSEffect::upscale(const DLSSContext::Parameters &p_params) {
 	context->last_parameters = p_params;
 	context->last_effect = this;
 
-	// Decode mvecs
-	{
-		RD::get_singleton()->draw_command_begin_label("Decode Invalid Motion Vectors");
-		UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
-		ERR_FAIL_NULL(uniform_set_cache);
-		MaterialStorage *material_storage = MaterialStorage::get_singleton();
-		ERR_FAIL_NULL(material_storage);
-
-		// setup our uniforms
-		RD::Uniform u_velocity_image(RD::UNIFORM_TYPE_IMAGE, 0, p_params.velocity);
-		RD::Uniform u_depth_texture(RD::UNIFORM_TYPE_TEXTURE, 0, p_params.depth);
-
-		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-
-		RID shader = shaders.mvec_decode_shader.version_get_shader(shaders.mvec_decode_version, 0);
-		ERR_FAIL_COND(shader.is_null());
-
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, shaders.mvec_decode_pipeline);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_velocity_image), 0);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_depth_texture), 1);
-
-		auto texture_format = RD::get_singleton()->texture_get_format(p_params.velocity);
-
-		float push_constants[20];
-		push_constants[0] = texture_format.width;
-		push_constants[1] = texture_format.height;
-		push_constants[2] = 0.0f;
-		push_constants[3] = 0.0f;
-		memcpy(push_constants + 4, &p_params.reprojection.columns[0].x, sizeof(float) * 16);
-		RD::get_singleton()->compute_list_set_push_constant(compute_list, push_constants, sizeof(push_constants));
-
-		RD::get_singleton()->compute_list_dispatch_threads(compute_list, texture_format.width, texture_format.height, 1);
-		RD::get_singleton()->compute_list_add_barrier(compute_list);
-
-		RD::get_singleton()->compute_list_end();
-		RD::get_singleton()->draw_command_end_label();
-	}
+	decode_motion_vectors(p_params.velocity, p_params.depth, p_params.reprojection);
 
 	// Inject DLSS into the render graph
 	RD::CallbackResource res[8]; // Increased for DLSS-RR buffers
@@ -604,8 +609,6 @@ bool DLSSEffect::is_ready(DLSSContext *p_context) {
 	return true;
 }
 #else
-DLSSEffect::DLSSEffect() {}
-DLSSEffect::~DLSSEffect() {}
 DLSSContext *DLSSEffect::create_context(Size2i p_internal_size, Size2i p_target_size) {
 	return nullptr;
 }

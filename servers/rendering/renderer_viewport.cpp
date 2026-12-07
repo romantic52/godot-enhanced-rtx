@@ -37,6 +37,7 @@
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
+#include "drivers/vulkan/fsr_render_bridge.h"
 #include "servers/display/display_server.h"
 #include "servers/rendering/renderer_canvas_cull.h"
 #include "servers/rendering/renderer_compositor.h"
@@ -1803,7 +1804,7 @@ int RendererViewport::get_total_draw_calls_used() const {
 }
 
 int RendererViewport::get_num_viewports_with_motion_vectors() const {
-	return num_viewports_with_motion_vectors;
+	return num_viewports_with_motion_vectors + (fsr_fg_is_enabled() ? 1 : 0);
 }
 
 RendererViewport::RendererViewport() {

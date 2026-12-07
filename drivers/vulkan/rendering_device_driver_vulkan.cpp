@@ -30,6 +30,8 @@
 
 #include "rendering_device_driver_vulkan.h"
 
+#include "fsr_frame_generation.h"
+
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/error/error_backtrace.h"
@@ -1367,7 +1369,7 @@ Error RenderingDeviceDriverVulkan::_add_queue_create_info(LocalVector<VkDeviceQu
 
 	VkQueueFlags queue_flags_mask = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
 	const uint32_t max_queue_count_per_family = 1;
-	static const float queue_priorities[max_queue_count_per_family] = {};
+	static const float queue_priorities[4] = {};
 	for (uint32_t i = 0; i < queue_family_count; i++) {
 #ifdef STREAMLINE_ENABLED
 		if (queue_family_properties[i].queueCount == 1 &&
@@ -1386,11 +1388,19 @@ Error RenderingDeviceDriverVulkan::_add_queue_create_info(LocalVector<VkDeviceQu
 		create_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
 		create_info.queueFamilyIndex = i;
 		create_info.queueCount = MIN(queue_family_properties[i].queueCount, max_queue_count_per_family);
+#ifdef WINDOWS_ENABLED
+		if ((ProjectSettings::get_singleton()->has_setting("rendering/fsr_frame_generation/allow_vulkan_swapchain") && bool(GLOBAL_GET("rendering/fsr_frame_generation/allow_vulkan_swapchain"))) &&
+				fsr_queue_family == UINT32_MAX && queue_family_properties[i].queueCount >= 4 &&
+				(queue_family_properties[i].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) == (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) {
+			fsr_queue_family = i;
+			create_info.queueCount = 4;
+		}
+#endif
 		create_info.pQueuePriorities = queue_priorities;
 		r_queue_create_info.push_back(create_info);
 
 		// Prepare the vectors where the queues will be filled out.
-		queue_families[i].resize(create_info.queueCount);
+		queue_families[i].resize(1); // Additional queues are reserved exclusively for the FSR presenter.
 	}
 
 	return OK;
@@ -1404,6 +1414,18 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 	}
 
 	void *create_info_next = nullptr;
+#ifdef WINDOWS_ENABLED
+	VkPhysicalDeviceTimelineSemaphoreFeatures timeline{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES };
+	if (fsr_queue_family != UINT32_MAX && context_driver->functions_get().GetPhysicalDeviceFeatures2) {
+		VkPhysicalDeviceFeatures2 available{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+		available.pNext = &timeline;
+		context_driver->functions_get().GetPhysicalDeviceFeatures2(physical_device, &available);
+		fsr_timeline_supported = timeline.timelineSemaphore;
+		if (fsr_timeline_supported) {
+			create_info_next = &timeline;
+		}
+	}
+#endif
 	VkPhysicalDeviceShaderFloat16Int8FeaturesKHR shader_features = {};
 	shader_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES_KHR;
 	shader_features.pNext = create_info_next;
@@ -3461,6 +3483,59 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		} else {
 			err = device_functions.QueuePresentKHR(device_queue.queue, &present_info);
 		}
+#elif defined(WINDOWS_ENABLED)
+		bool has_fsr_swapchain = false;
+		for (uint32_t j = 0; j < p_swap_chains.size(); ++j) {
+			has_fsr_swapchain |= ((SwapChain *)p_swap_chains[j].id)->fsr != nullptr;
+		}
+		if (has_fsr_swapchain) {
+			// Consume incoming waits once. All subsequent presents are submitted on the same game queue.
+			// When there are multiple windows, fan out readiness to one semaphore per image.
+			if (p_swap_chains.size() > 1 && p_cmd_buffers.size() == 0) {
+				LocalVector<VkSemaphore> signals;
+				for (uint32_t j = 0; j < p_swap_chains.size(); ++j) {
+					auto *chain = (SwapChain *)p_swap_chains[j].id;
+					signals.push_back(chain->present_semaphores[chain->image_index]);
+				}
+				VkSubmitInfo fanout{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
+				fanout.waitSemaphoreCount = wait_semaphores.size();
+				fanout.pWaitSemaphores = wait_semaphores.ptr();
+				fanout.pWaitDstStageMask = wait_semaphores_stages.ptr();
+				fanout.signalSemaphoreCount = signals.size();
+				fanout.pSignalSemaphores = signals.ptr();
+				err = vkQueueSubmit(device_queue.queue, 1, &fanout, VK_NULL_HANDLE);
+				if (err == VK_SUCCESS) {
+					wait_semaphores = signals;
+				}
+			} else {
+				err = VK_SUCCESS;
+			}
+			if (err == VK_SUCCESS) {
+				for (uint32_t i = 0; i < p_swap_chains.size(); ++i) {
+					auto *chain = (SwapChain *)p_swap_chains[i].id;
+					auto present = device_functions.QueuePresentKHR;
+					if (chain->fsr) {
+						chain->fsr->before_present();
+						present = chain->fsr->functions.pOutQueuePresentKHR;
+					}
+					VkPresentInfoKHR one = present_info;
+					one.swapchainCount = 1;
+					one.pSwapchains = &swapchains[i];
+					one.pImageIndices = &image_indices[i];
+					one.pResults = nullptr;
+					if (p_swap_chains.size() > 1) {
+						one.waitSemaphoreCount = 1;
+						one.pWaitSemaphores = &wait_semaphores[i];
+					}
+					results[i] = present(device_queue.queue, &one);
+					if (results[i] != VK_SUCCESS) {
+						err = results[i];
+					}
+				}
+			}
+		} else {
+			err = device_functions.QueuePresentKHR(device_queue.queue, &present_info);
+		}
 #else
 		err = device_functions.QueuePresentKHR(device_queue.queue, &present_info);
 #endif
@@ -3783,7 +3858,13 @@ void RenderingDeviceDriverVulkan::_swap_chain_release(SwapChain *swap_chain) {
 			SwappyVk_destroySwapchain(vk_device, swap_chain->vk_swapchain);
 		}
 #endif
-		device_functions.DestroySwapchainKHR(vk_device, swap_chain->vk_swapchain, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR));
+#ifdef WINDOWS_ENABLED
+		if (swap_chain->fsr) {
+			memdelete(swap_chain->fsr);
+			swap_chain->fsr = nullptr;
+		} else
+#endif
+			device_functions.DestroySwapchainKHR(vk_device, swap_chain->vk_swapchain, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR));
 		swap_chain->vk_swapchain = VK_NULL_HANDLE;
 	}
 
@@ -3994,7 +4075,27 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	swap_create_info.compositeAlpha = composite_alpha;
 	swap_create_info.presentMode = present_mode;
 	swap_create_info.clipped = true;
-	err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);
+#ifdef WINDOWS_ENABLED
+	if (fsr_timeline_supported && command_queue->queue_family == fsr_queue_family &&
+			(surface_capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) && !Engine::get_singleton()->is_editor_hint() && !Engine::get_singleton()->is_project_manager_hint() &&
+			!VulkanHooks::get_singleton() && swap_chain->surface == context_driver->surface_get_from_window(DisplayServerEnums::MAIN_WINDOW_ID) &&
+			swap_chain->color_space == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+		auto *presenter = memnew(FsrFrameGeneration);
+		VkQueue spare[3];
+		for (int i = 0; i < 3; ++i) {
+			vkGetDeviceQueue(vk_device, fsr_queue_family, i + 1, &spare[i]);
+		}
+		if (presenter->start(physical_device, vk_device, functions.GetDeviceProcAddr, swap_create_info, fsr_queue_family,
+					queue_families[fsr_queue_family][0].queue, spare[0], spare[1], spare[2])) {
+			swap_chain->fsr = presenter;
+			swap_chain->vk_swapchain = presenter->handle;
+		} else {
+			memdelete(presenter);
+		}
+	}
+	if (!swap_chain->fsr)
+#endif
+		err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan swapchain (VkResult error %d).", err));
 
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
@@ -4028,11 +4129,17 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 #endif
 
 	uint32_t image_count = 0;
-	err = device_functions.GetSwapchainImagesKHR(vk_device, swap_chain->vk_swapchain, &image_count, nullptr);
+	auto get_images = device_functions.GetSwapchainImagesKHR;
+#ifdef WINDOWS_ENABLED
+	if (swap_chain->fsr) {
+		get_images = swap_chain->fsr->functions.pOutGetSwapchainImagesKHR;
+	}
+#endif
+	err = get_images(vk_device, swap_chain->vk_swapchain, &image_count, nullptr);
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't get Vulkan swapchain images (VkResult error %d).", err));
 
 	swap_chain->images.resize(image_count);
-	err = device_functions.GetSwapchainImagesKHR(vk_device, swap_chain->vk_swapchain, &image_count, swap_chain->images.ptr());
+	err = get_images(vk_device, swap_chain->vk_swapchain, &image_count, swap_chain->images.ptr());
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't get Vulkan swapchain images (VkResult error %d).", err));
 
 	VkImageViewCreateInfo view_create_info = {};
@@ -4175,7 +4282,13 @@ RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(C
 	swap_chain->command_queues_acquired.push_back(command_queue);
 	swap_chain->command_queues_acquired_semaphores.push_back(semaphore_index);
 
-	err = device_functions.AcquireNextImageKHR(vk_device, swap_chain->vk_swapchain, UINT64_MAX, semaphore, VK_NULL_HANDLE, &swap_chain->image_index);
+	auto acquire = device_functions.AcquireNextImageKHR;
+#ifdef WINDOWS_ENABLED
+	if (swap_chain->fsr) {
+		acquire = swap_chain->fsr->functions.pOutAcquireNextImageKHR;
+	}
+#endif
+	err = acquire(vk_device, swap_chain->vk_swapchain, UINT64_MAX, semaphore, VK_NULL_HANDLE, &swap_chain->image_index);
 	if (err == VK_ERROR_OUT_OF_DATE_KHR) {
 		// Out of date leaves the semaphore in a signaled state that will never finish, so it's necessary to recreate it.
 		bool semaphore_recreated = _recreate_image_semaphore(command_queue, semaphore_index, true);

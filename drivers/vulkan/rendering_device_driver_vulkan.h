@@ -48,6 +48,7 @@
 #include <drivers/vulkan/godot_vulkan.h>
 
 class FileAccess;
+class FsrFrameGeneration;
 
 // Design principles:
 // - Vulkan structs are zero-initialized and fields not requiring a non-zero value are omitted (except in cases where expresivity reasons apply).
@@ -433,7 +434,15 @@ public:
 	/********************/
 
 private:
+#ifdef WINDOWS_ENABLED
+	uint32_t fsr_queue_family = UINT32_MAX;
+	bool fsr_timeline_supported = false;
+#endif
+
 	struct SwapChain {
+#ifdef WINDOWS_ENABLED
+		FsrFrameGeneration *fsr = nullptr;
+#endif
 		VkSwapchainKHR vk_swapchain = VK_NULL_HANDLE;
 		RenderingContextDriver::SurfaceID surface = RenderingContextDriver::SurfaceID();
 		VkFormat format = VK_FORMAT_UNDEFINED;

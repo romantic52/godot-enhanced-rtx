@@ -86,6 +86,7 @@ public:
 	DLSSEffect();
 	~DLSSEffect();
 	DLSSContext *create_context(Size2i p_internal_size, Size2i p_target_size);
+	void decode_motion_vectors(RID velocity, RID depth, const Projection &reprojection);
 	void upscale(const DLSSContext::Parameters &p_params);
 	bool is_ready(DLSSContext *context);
 

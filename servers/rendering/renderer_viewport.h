@@ -250,6 +250,11 @@ public:
 
 	void viewport_set_clear_mode(RID p_viewport, RSE::ViewportClearMode p_clear_mode);
 
+	Rect2i viewport_get_screen_rect(RID id) const {
+		const Viewport *vp = viewport_owner.get_or_null(id);
+		ERR_FAIL_NULL_V(vp, Rect2i());
+		return vp->viewport_to_screen_rect == Rect2() ? Rect2i(Point2i(), vp->size) : Rect2i(vp->viewport_to_screen_rect);
+	}
 	RID viewport_get_render_target(RID p_viewport) const;
 	RID viewport_get_texture(RID p_viewport) const;
 	RID viewport_get_occluder_debug_texture(RID p_viewport) const;

@@ -64,6 +64,9 @@ func _ready() -> void:
 		get_viewport().scaling_3d_scale = 0.66
 	environment.pathtracing_denoiser = RenderingServer.PT_DENOISER_DLSS_RAY_RECONSTRUCTION if "--rr" in args else RenderingServer.PT_DENOISER_NONE
 	environment.pathtracing_enabled = "--pt" in args or "--rr" in args
+	if "--fg-test" in args:
+		await preload("frame_generation_test.gd").run(self, sphere)
+		return
 	if "--capture" in args:
 		for frame in 90:
 			await RenderingServer.frame_post_draw

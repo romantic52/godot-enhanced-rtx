@@ -94,6 +94,7 @@
 #include "render_forward_clustered_pt.h"
 
 #include "core/config/project_settings.h"
+#include "drivers/vulkan/fsr_render_bridge.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_raytracing.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
@@ -147,7 +148,7 @@ void RenderForwardClusteredPT::_render_scene(RenderDataRD *p_render_data, const 
 	RENDER_TIMESTAMP("Prepare 3D Scene");
 
 	// Compositor effect requirements.
-	bool ce_needs_motion_vectors = _compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_NEEDS_MOTION_VECTORS);
+	bool ce_needs_motion_vectors = fsr_fg_uses_view(p_render_data) || _compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_NEEDS_MOTION_VECTORS);
 	bool ce_needs_normal_roughness = _compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_NEEDS_ROUGHNESS);
 
 	current_cluster_builder = rb_data->cluster_builder;
@@ -637,6 +638,7 @@ void RenderForwardClusteredPT::_render_scene(RenderDataRD *p_render_data, const 
 	RENDER_TIMESTAMP("Tonemap");
 
 	_render_buffers_post_process_and_tonemap(p_render_data);
+	fsr_fg_schedule(p_render_data, time_step, dlss_effect);
 
 	if ((rt_flags & SceneShaderRaytracing::RT_FLAG_TIMING_ENABLED) && rb->has_texture(RB_SCOPE_RT_TIMING, RB_TEX_RT_TIMING)) {
 		// Overlay after denoising, exposure and tone mapping, keeping their inputs and history unchanged.
