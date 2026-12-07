@@ -1,5 +1,6 @@
 extends Node3D
 
+@export_enum("Room", "Comparison", "Generation") var scenario := 0
 var environment := Environment.new()
 var sphere := MeshInstance3D.new()
 
@@ -64,13 +65,42 @@ func _ready() -> void:
 		get_viewport().scaling_3d_scale = 0.66
 	environment.pathtracing_denoiser = RenderingServer.PT_DENOISER_DLSS_RAY_RECONSTRUCTION if "--rr" in args else RenderingServer.PT_DENOISER_NONE
 	environment.pathtracing_enabled = "--pt" in args or "--rr" in args
-	if args.is_empty():
+	if args.is_empty() or "--graphics-test" in args:
 		var manager := preload("addons/enhanced_graphics/graphics_manager.gd").new()
+		if "--graphics-test" in args: manager.settings_path = "user://graphics-verification.cfg"
 		manager.environment = environment
 		add_child(manager)
 		var menu := preload("addons/enhanced_graphics/settings_menu.gd").new()
 		menu.manager = manager
 		add_child(menu)
+		if "--graphics-test" in args:
+			var ok := true
+			for mode in manager.available_upscalers():
+				manager.profile.upscaler = mode
+				manager.apply()
+				ok = ok and is_equal_approx(get_viewport().scaling_3d_scale, manager.SCALES[mode])
+			manager.profile.fps_limit = 73
+			ok = ok and manager.save_settings() == OK
+			manager.profile.fps_limit = 0
+			manager.load_settings()
+			manager.apply()
+			menu._toggle()
+			ok = ok and Engine.max_fps == 73 and menu.panel.visible
+			print("graphics profiles=", manager.available_upscalers(), " persistence_menu_pass=",ok)
+			get_tree().quit(0 if ok else 9)
+			return
+		var scenes := MenuButton.new()
+		scenes.text = "Сцены"
+		scenes.position = Vector2(140,16)
+		add_child(scenes)
+		var paths := ["room","comparison","generation","wardrobe","layers","tears","stress"]
+		for title in ["Комната","Сравнение рендеринга","Генерация X2","Гардероб","Слои","Разрывы","Стресс-тест"]:
+			scenes.get_popup().add_item(title)
+		scenes.get_popup().id_pressed.connect(func(index: int): get_tree().change_scene_to_file("res://%s.tscn" % paths[index]))
+		if scenario == 1: menu._toggle()
+		if scenario == 2:
+			await preload("frame_generation_test.gd").run(self,sphere)
+			return
 	if "--fg-test" in args:
 		await preload("frame_generation_test.gd").run(self, sphere)
 		return
@@ -87,9 +117,12 @@ func _ready() -> void:
 		get_tree().quit(error)
 
 	if "--measure" in args:
+		if "--fg" in args: RenderingServer.set_fsr_frame_generation_enabled(true)
 		for frame in 120:
 			await RenderingServer.frame_post_draw
 		var samples := PackedFloat64Array()
+		var presents := RenderingServer.get_fsr_swapchain_present_count()
+		var generated := RenderingServer.get_fsr_generated_frame_count()
 		var start := Time.get_ticks_usec()
 		var previous := start
 		while previous - start < 15000000:
@@ -101,6 +134,8 @@ func _ready() -> void:
 		print("render_measure=", JSON.stringify({
 			"seconds": (previous - start) / 1000000.0,
 			"rendered_frames": samples.size(),
+			"generated": RenderingServer.get_fsr_generated_frame_count()-generated,
+			"sdk_presents": RenderingServer.get_fsr_swapchain_present_count()-presents,
 			"mean_fps": samples.size() * 1000000.0 / (previous - start),
 			"frame_time_median_ms": samples[samples.size() / 2],
 			"frame_time_p95_ms": samples[ceili(samples.size() * 0.95) - 1],

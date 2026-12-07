@@ -12,6 +12,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("results", type=Path)
 parser.add_argument("--exports", action="store_true")
 parser.add_argument("--runtime-archive", type=Path)
+parser.add_argument("--amd-sdk", type=Path)
 args = parser.parse_args()
 results = args.results.resolve()
 results.mkdir(parents=True, exist_ok=True)
@@ -42,6 +43,9 @@ def run(label, exe, options, capture=False):
 if args.exports:
     output = project / "build"
     output.mkdir(exist_ok=True)
+    (output / ".gdignore").touch()
+    if args.amd_sdk:
+        subprocess.run([sys.executable, root / "enhanced/tools/stage_amd.py", args.amd_sdk, output], check=True)
     if args.runtime_archive:
         subprocess.run([sys.executable, root / "enhanced/tools/stage_streamline.py",
                         args.runtime_archive, output], check=True)
@@ -50,7 +54,7 @@ if args.exports:
         run("export-" + variant, editor, ["--headless", "--path", project, "--export-" + variant, "Windows Desktop", exe])
         run("game-" + variant, exe, ["--", "--capture"], capture=True)
 else:
-    run("import", editor, ["--headless", "--path", project, "--import"])
+    run("import", editor, ["--editor", "--path", project, "--import"])
     run("editor", editor, ["--editor", "--path", project, "--rendering-driver", "vulkan", "--quit-after", "60"])
     for mode in ["native", "dlss", "pt", "rr"]:
         run(mode, editor, ["--gpu-profile", "--path", project, "--rendering-driver", "vulkan", "--", "--capture", "--" + mode], capture=True)
