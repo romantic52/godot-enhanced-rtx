@@ -1679,6 +1679,18 @@
 				Returns the time taken to setup rendering on the CPU in milliseconds. This value is shared across all viewports and does [i]not[/i] require [method viewport_set_measure_render_time] to be enabled on a viewport to be queried. See also [method viewport_get_measured_render_time_cpu].
 			</description>
 		</method>
+		<method name="get_fsr_generated_frame_count" qualifiers="static">
+			<return type="int" />
+			<description>
+				Returns the cumulative number of successful AMD FSR interpolation dispatches for generated frames in this process.
+			</description>
+		</method>
+		<method name="get_fsr_swapchain_present_count" qualifiers="static">
+			<return type="int" />
+			<description>
+				Returns the cumulative native presentation count reported by the AMD FSR swapchain. The counter updates during presentation and does not measure monitor scanout.
+			</description>
+		</method>
 		<method name="get_rendering_device" qualifiers="const">
 			<return type="RenderingDevice" />
 			<description>
@@ -2171,6 +2183,18 @@
 			<description>
 				Returns an array of object IDs intersecting with the provided 3D ray. Only 3D nodes that inherit from [VisualInstance3D] are considered, such as [MeshInstance3D] or [DirectionalLight3D]. Use [method @GlobalScope.instance_from_id] to obtain the actual nodes. A scenario RID must be provided, which is available in the [World3D] you want to query. This forces an update for all resources queued to update.
 				[b]Warning:[/b] This function is primarily intended for editor usage. For in-game use cases, prefer physics collision.
+			</description>
+		</method>
+		<method name="is_fsr_frame_generation_available" qualifiers="static">
+			<return type="bool" />
+			<description>
+				Returns whether the primary game window has a compatible AMD FSR Vulkan swapchain. Enable [code]rendering/fsr_frame_generation/allow_vulkan_swapchain[/code] before launching the game.
+			</description>
+		</method>
+		<method name="is_fsr_frame_generation_enabled" qualifiers="static">
+			<return type="bool" />
+			<description>
+				Returns whether interpolation is requested and the AMD FSR presenter is available.
 			</description>
 		</method>
 		<method name="is_on_render_thread">
@@ -3724,6 +3748,13 @@
 			<param index="0" name="color" type="Color" />
 			<description>
 				Sets the default clear color which is used when a specific clear color has not been selected. See also [method get_default_clear_color].
+			</description>
+		</method>
+		<method name="set_fsr_frame_generation_enabled" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="enabled" type="bool" />
+			<description>
+				Enables or disables AMD FSR X2 for the primary Forward+ game viewport. This setting is independent of the viewport upscaler.
 			</description>
 		</method>
 		<method name="shader_create">
