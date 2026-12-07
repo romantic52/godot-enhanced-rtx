@@ -30,6 +30,8 @@
 
 #include "mesh.h"
 
+#include "mesh_bore.inc"
+
 #include "core/math/convex_hull.h"
 #include "core/object/class_db.h"
 #include "core/templates/pair.h"
@@ -2291,7 +2293,44 @@ Ref<ArrayMesh> ArrayMesh::get_shadow_mesh() const {
 	return shadow_mesh;
 }
 
+// CPU skinning for exact hit queries against the pose shown by a MeshInstance3D.
+static PackedVector3Array mesh_skin_vertices(const PackedVector3Array &p_vertices, const PackedInt32Array &p_indices, const PackedFloat32Array &p_weights, const TypedArray<Transform3D> &p_palette) {
+	const int vertex_count = p_vertices.size();
+	ERR_FAIL_COND_V(vertex_count == 0 || p_indices.size() != p_weights.size(), PackedVector3Array());
+	const int width = p_indices.size() / vertex_count;
+	ERR_FAIL_COND_V((width != 4 && width != 8) || p_indices.size() % vertex_count != 0, PackedVector3Array());
+
+	Vector<Transform3D> palette;
+	palette.resize(p_palette.size());
+	for (int i = 0; i < p_palette.size(); i++) {
+		palette.write[i] = p_palette[i];
+	}
+	PackedVector3Array result;
+	result.resize(vertex_count);
+	Vector3 *posed = result.ptrw();
+	const Vector3 *vertices = p_vertices.ptr();
+	const int32_t *indices = p_indices.ptr();
+	const float *weights = p_weights.ptr();
+	const Transform3D *transforms = palette.ptr();
+	for (int i = 0; i < vertex_count; i++) {
+		Vector3 position;
+		for (int j = 0; j < width; j++) {
+			const int slot = i * width + j;
+			if (weights[slot] > 0) {
+				const int bone = indices[slot];
+				ERR_FAIL_INDEX_V(bone, palette.size(), PackedVector3Array());
+				position += transforms[bone].xform(vertices[i]) * weights[slot];
+			}
+		}
+		posed[i] = position;
+	}
+	return result;
+}
+
 void ArrayMesh::_bind_methods() {
+	ClassDB::bind_static_method("ArrayMesh", D_METHOD("skin_vertices_cpu", "vertices", "indices", "weights", "palette"), &mesh_skin_vertices);
+	ClassDB::bind_static_method("ArrayMesh", D_METHOD("clip_surface_bore", "arrays", "planes", "bounds"), &mesh_clip_surface_bore);
+	ClassDB::bind_static_method("ArrayMesh", D_METHOD("expand_surface_faces", "vertices", "indices"), &mesh_expand_surface_faces);
 	ClassDB::bind_method(D_METHOD("add_blend_shape", "name"), &ArrayMesh::add_blend_shape);
 	ClassDB::bind_method(D_METHOD("get_blend_shape_count"), &ArrayMesh::get_blend_shape_count);
 	ClassDB::bind_method(D_METHOD("get_blend_shape_name", "index"), &ArrayMesh::get_blend_shape_name);

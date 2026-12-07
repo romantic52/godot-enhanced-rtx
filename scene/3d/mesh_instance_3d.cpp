@@ -900,7 +900,30 @@ void MeshInstance3D::navmesh_parse_source_geometry(const Ref<NavigationMesh> &p_
 }
 #endif // NAVIGATION_3D_DISABLED
 
+// Use each instance's current transform so door movement and recycled tunnel
+// sections require no acceleration structure maintenance on the game thread.
+static TypedArray<Node> mesh_instances_intersecting_segment(const TypedArray<Node> &p_nodes, const Vector3 &p_start, const Vector3 &p_end) {
+	TypedArray<Node> result;
+	for (int i = 0; i < p_nodes.size(); i++) {
+		MeshInstance3D *instance = Object::cast_to<MeshInstance3D>((Object *)p_nodes[i]);
+		if (!instance || instance->get_mesh().is_null() || !instance->is_inside_tree() || !instance->is_visible_in_tree() || instance->is_queued_for_deletion()) {
+			continue;
+		}
+		const Transform3D transform = instance->get_global_transform();
+		const AABB bounds = instance->get_aabb().grow(0.0001);
+		if (!transform.xform(bounds).intersects_segment(p_start, p_end)) {
+			continue;
+		}
+		const Transform3D inverse = transform.affine_inverse();
+		if (bounds.intersects_segment(inverse.xform(p_start), inverse.xform(p_end))) {
+			result.push_back(instance);
+		}
+	}
+	return result;
+}
+
 void MeshInstance3D::_bind_methods() {
+	ClassDB::bind_static_method("MeshInstance3D", D_METHOD("instances_intersecting_segment", "instances", "start", "end"), &mesh_instances_intersecting_segment);
 	ClassDB::bind_method(D_METHOD("set_mesh", "mesh"), &MeshInstance3D::set_mesh);
 	ClassDB::bind_method(D_METHOD("get_mesh"), &MeshInstance3D::get_mesh);
 	ClassDB::bind_method(D_METHOD("set_skeleton_path", "skeleton_path"), &MeshInstance3D::set_skeleton_path);
