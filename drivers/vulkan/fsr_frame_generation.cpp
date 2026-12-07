@@ -13,6 +13,10 @@
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_default.h"
 
+#ifdef STREAMLINE_ENABLED
+#include "drivers/streamline/streamline_context.h"
+#endif
+
 #include <windows.h>
 
 static std::atomic<bool> available{ false };
@@ -172,6 +176,17 @@ bool FsrFrameGeneration::start(VkPhysicalDevice physical, VkDevice logical, PFN_
 	if (!create_context || !destroy_context || !query || !configure || !dispatch) {
 		return false;
 	}
+#ifdef STREAMLINE_ENABLED
+	auto &streamline = StreamlineContext::get();
+	if (streamline.slGetFeatureFunction && streamline.slDLSSGetOptimalSettings) {
+		streamline.slGetFeatureFunction(sl::kFeatureCommon, "slHookVkPresent", (void *&)streamline_present);
+		streamline.slGetFeatureFunction(sl::kFeatureCommon, "slHookVkAfterPresent", (void *&)streamline_after_present);
+		if (!streamline_present || !streamline_after_present) {
+			WARN_PRINT("Streamline present hooks unavailable for AMD swapchain. Using native presentation.");
+			return false;
+		}
+	}
+#endif
 	device = logical;
 	extent = info.imageExtent;
 	ffxCreateBackendVKDesc backend{};
@@ -258,6 +273,21 @@ void FsrFrameGeneration::prepare(VkCommandBuffer cmd, const ffxDispatchDescFrame
 		available.store(false);
 		WARN_PRINT(vformat("FSR frame preparation failed (%d), disabling interpolation.", status));
 	}
+}
+
+VkResult FsrFrameGeneration::present(VkQueue queue, const VkPresentInfoKHR *info) {
+	// AMD presents on its own threads through the native loader. Notify Streamline
+	// exactly once per application frame so it retires tagged resources.
+	before_present();
+	bool skip = false;
+	if (streamline_present) {
+		streamline_present(queue, info, skip);
+	}
+	VkResult result = functions.pOutQueuePresentKHR(queue, info);
+	if (streamline_after_present) {
+		streamline_after_present();
+	}
+	return result;
 }
 
 void FsrFrameGeneration::before_present() {

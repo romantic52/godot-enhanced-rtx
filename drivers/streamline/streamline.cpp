@@ -123,7 +123,9 @@ void Streamline::emit_marker(StreamlineMarkerType marker) {
 			return;
 		case StreamlineMarkerType::STREAMLINE_MARKER_BEFORE_DEVICE_DESTROY:
 			if (sl_context.slShutdown) {
+				print_verbose("Shutting down Streamline before device destruction.");
 				sl_context.slShutdown();
+				print_verbose("Streamline shutdown returned.");
 				sl_context.slShutdown = nullptr;
 			}
 			return;

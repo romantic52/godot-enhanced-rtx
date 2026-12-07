@@ -3513,11 +3513,6 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 			if (err == VK_SUCCESS) {
 				for (uint32_t i = 0; i < p_swap_chains.size(); ++i) {
 					auto *chain = (SwapChain *)p_swap_chains[i].id;
-					auto present = device_functions.QueuePresentKHR;
-					if (chain->fsr) {
-						chain->fsr->before_present();
-						present = chain->fsr->functions.pOutQueuePresentKHR;
-					}
 					VkPresentInfoKHR one = present_info;
 					one.swapchainCount = 1;
 					one.pSwapchains = &swapchains[i];
@@ -3527,7 +3522,7 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 						one.waitSemaphoreCount = 1;
 						one.pWaitSemaphores = &wait_semaphores[i];
 					}
-					results[i] = present(device_queue.queue, &one);
+					results[i] = chain->fsr ? chain->fsr->present(device_queue.queue, &one) : device_functions.QueuePresentKHR(device_queue.queue, &one);
 					if (results[i] != VK_SUCCESS) {
 						err = results[i];
 					}
