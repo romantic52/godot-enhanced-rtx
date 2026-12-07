@@ -7,13 +7,17 @@ var pending := false
 var material := StandardMaterial3D.new()
 var hidden_material := StandardMaterial3D.new()
 var whole_mesh := false
-var source_layers := 1
+var source_visible := true
 var surfaces := PackedInt32Array()
 
 func setup(source: GPUClothSolver) -> void:
 	solver = source
-	solver._ref_node.add_child(self)
-	transform = Transform3D.IDENTITY
+	var parent: Node = solver._ref_node
+	if solver._mesh_instance_node.is_ancestor_of(parent) or solver._mesh_instance_node == parent:
+		parent = solver._mesh_instance_node.get_parent()
+	parent.add_child(self)
+	top_level = true
+	global_transform = solver._ref_node.global_transform
 	material.albedo_color = Color.WHITE
 	material.vertex_color_use_as_albedo = true
 	material.vertex_color_is_srgb = true
@@ -28,13 +32,14 @@ func setup(source: GPUClothSolver) -> void:
 		if solver._mesh_instance_node.get_surface_override_material(i) == solver._surf_mat:
 			surfaces.append(i)
 	whole_mesh = surfaces.size() == solver._mesh_instance_node.mesh.get_surface_count()
-	source_layers = solver._mesh_instance_node.layers
-	layers = source_layers
+	source_visible = solver._mesh_instance_node.visible
+	layers = solver._mesh_instance_node.layers
 	material_override = material
 	solver.snapshot_ready.connect(_snapshot)
 	set_process(false)
 
 func tick(delta: float) -> void:
+	global_transform = solver._ref_node.global_transform
 	elapsed += delta
 	if not pending and elapsed >= 1.0/30.0:
 		pending = true
@@ -43,7 +48,7 @@ func tick(delta: float) -> void:
 
 func disable() -> void:
 	visible = false
-	if whole_mesh: solver._mesh_instance_node.layers = source_layers
+	if whole_mesh: solver._mesh_instance_node.visible = source_visible
 	for i in surfaces:
 		solver._mesh_instance_node.set_surface_override_material(i,solver._surf_mat)
 
@@ -121,7 +126,7 @@ func _snapshot(points: PackedFloat32Array, damage: PackedInt32Array) -> void:
 			attributes.encode_float(i*12+8,solver._src_uvs[i].y)
 		mesh.surface_update_attribute_region(0,0,attributes)
 	if whole_mesh:
-		solver._mesh_instance_node.layers = 0
+		solver._mesh_instance_node.hide()
 	elif not surfaces.is_empty() and solver._mesh_instance_node.get_surface_override_material(surfaces[0]) != hidden_material:
 		for i in surfaces: solver._mesh_instance_node.set_surface_override_material(i,hidden_material)
 	visible = true

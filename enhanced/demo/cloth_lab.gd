@@ -267,7 +267,16 @@ func check_cloth() -> void:
 		for solver in solvers:
 			print("RT garment active=", is_instance_valid(solver._ray_mesh), " bounds=", solver._ray_mesh.mesh.get_aabb() if solver._ray_mesh and solver._ray_mesh.mesh else AABB(), " environment=",solver.get_world_3d().environment.pathtracing_enabled, " viewport=",get_viewport().use_pathtracing)
 		valid = valid and "Pathtracer" in markers
-		get_viewport().get_texture().get_image().save_png("user://cloth-pt.png")
+		var picture := get_viewport().get_texture().get_image()
+		picture.save_png("user://cloth-pt.png")
+		if scenario == 1:
+			var wool_pixels := 0
+			for y in range(int(picture.get_height()*0.4), int(picture.get_height()*0.72), 2):
+				for x in range(int(picture.get_width()*0.4), int(picture.get_width()*0.6), 2):
+					var c := picture.get_pixel(x,y)
+					if c.g > 0.14 and c.g > c.r*1.25 and c.g > c.b*1.10: wool_pixels += 1
+			print("Path-traced outer fabric pixel samples=",wool_pixels)
+			valid = valid and wool_pixels > 50
 	if scenario == 1: valid = valid and solvers.back()._peers.size() > 0
 	get_tree().quit(0 if valid and damage.count(1)>d0.count(1) else 8)
 
